@@ -17,10 +17,10 @@ from analytics.catalog import get_metadata_catalog
 from analytics.models import AnalystChatRequest
 from agents.agent import process_alert_async, _enrich_dossier_from_traces, _clean_currency_text
 from agents.chat_service import SafeChatBotService
-from agents.runner import ensure_agent_runs_table
-from agents.tools.alert_store import update_alert_status
+from services.run_store import ensure_agent_runs_table
+from services.alert_store import update_alert_status
 from agents.tools.bigquery_tools import get_campaign_terms
-from agents.tools.report_tools import convert_json_report_to_markdown
+from services.report_converter import convert_json_report_to_markdown
 from core.bigquery_client import execute_query
 from core.config import get_config
 from core.logging import logger
@@ -302,7 +302,7 @@ def _fetch_alerts(limit: int = 100) -> List[Dict[str, Any]]:
                 run_number,
                 recommendation,
                 confidence,
-                FORMAT_TIMESTAMP('%Y-%m-%d %H:%M:%S IST', run_time, 'Asia/Kolkata') AS run_time_ist,
+                FORMAT_DATETIME('%Y-%m-%d %H:%M:%S IST', run_time) AS run_time_ist,
                 JSON_VALUE(output_json, '$.summary') AS summary
               FROM `{agent_runs}`
               WHERE recommendation != 'FAILED'
@@ -380,7 +380,7 @@ def _fetch_agent_run_report(alert_id: str) -> Optional[Dict[str, Any]]:
     query = f"""
     SELECT
       run_number,
-      FORMAT_TIMESTAMP('%Y-%m-%d %H:%M:%S IST', run_time, 'Asia/Kolkata') AS run_time_ist,
+      FORMAT_DATETIME('%Y-%m-%d %H:%M:%S IST', run_time) AS run_time_ist,
       recommendation,
       confidence,
       duration_ms,
@@ -638,7 +638,7 @@ def get_admin_investigations(
     query = f"""
     SELECT {_RUN_KEY_SQL} AS run_key, alert_id, campaign_id, run_number, recommendation, confidence,
       COALESCE(run_status, 'not_recorded') AS run_status,
-      FORMAT_TIMESTAMP('%Y-%m-%d %H:%M:%S IST', run_time, 'Asia/Kolkata') AS run_time_ist,
+      FORMAT_DATETIME('%Y-%m-%d %H:%M:%S IST', run_time) AS run_time_ist,
       duration_ms,
       TO_JSON_STRING(JSON_REMOVE(execution_metrics, '$.model_calls')) AS metrics_json
     FROM `{table_id}`
@@ -708,7 +708,7 @@ def get_admin_investigation(run_key: str):
     query = f"""
     SELECT {_RUN_KEY_SQL} AS run_key, alert_id, campaign_id, run_number, recommendation, confidence,
       COALESCE(run_status, 'not_recorded') AS run_status,
-      FORMAT_TIMESTAMP('%Y-%m-%d %H:%M:%S IST', run_time, 'Asia/Kolkata') AS run_time_ist,
+      FORMAT_DATETIME('%Y-%m-%d %H:%M:%S IST', run_time) AS run_time_ist,
       duration_ms, TO_JSON_STRING(execution_metrics) AS metrics_json,
       TO_JSON_STRING(tool_calls) AS tool_calls_json
     FROM `{table_id}`

@@ -18,7 +18,7 @@ from analytics.validator import SQLSafetyValidator
 from core.bigquery_client import get_bigquery_client, make_serializable
 from core.config import get_config
 from core.resilience import TRANSIENT_EXCEPTIONS
-
+from core.time_utils import now_ist_iso
 logger = logging.getLogger("analytics.client")
 
 PII_CARD_PATTERN = re.compile(r"\b(?:\d{4}[-\s]?){3}\d{4}\b")
@@ -112,7 +112,7 @@ class AnalyticsBigQueryClient:
         timeout: int = 60,
     ) -> Tuple[List[Dict[str, Any]], SQLValidationResult, QueryExecutionMetric]:
         query_id = f"Q-{uuid4().hex[:10]}"
-        timestamp = datetime.now(timezone.utc).isoformat()
+        timestamp = now_ist_iso()
         allowed, rate_message = self.rate_limiter.check_and_record()
         if not allowed:
             metric = QueryExecutionMetric(

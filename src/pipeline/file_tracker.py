@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 from core.bigquery_client import execute_query
 from core.config import get_config
 from core.logging import logger
+from core.time_utils import IST
 from services.gcs_storage import get_storage_client
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -176,10 +177,10 @@ ENTITY_FOLDER_SPECS: Tuple[EntityFolderSpec, ...] = (
 ENTITY_FOLDER_MAP: Dict[str, EntityFolderSpec] = {spec.name: spec for spec in ENTITY_FOLDER_SPECS}
 
 
-def _normalize_utc(dt: datetime) -> datetime:
+def _normalize_ist(dt: datetime) -> datetime:
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=IST)
+    return dt.astimezone(IST)
 
 
 def extract_file_timestamp(blob_name: str, blob_updated: Optional[datetime] = None) -> Optional[datetime]:
@@ -198,12 +199,12 @@ def extract_file_timestamp(blob_name: str, blob_updated: Optional[datetime] = No
                 parsed = datetime.strptime(f"{date_part} {time_part}", "%Y-%m-%d %H:%M:%S")
             else:
                 parsed = datetime.strptime(raw_val, fmt)
-            return _normalize_utc(parsed)
+            return _normalize_ist(parsed)
         except ValueError:
             continue
 
     if blob_updated is not None:
-        return _normalize_utc(blob_updated)
+        return _normalize_ist(blob_updated)
     return None
 
 
@@ -308,7 +309,7 @@ class FileTrackerService:
         val = rows[0]["last_file_timestamp"]
         if isinstance(val, str):
             val = datetime.fromisoformat(val.replace("Z", "+00:00"))
-        return _normalize_utc(val)
+        return _normalize_ist(val)
 
     def discover_new_files(
         self,
@@ -376,7 +377,7 @@ class FileTrackerService:
             bigquery.ScalarQueryParameter("entity_name", "STRING", entity_name),
             bigquery.ScalarQueryParameter("last_loaded_file", "STRING", last_loaded_file),
             bigquery.ScalarQueryParameter(
-                "last_file_timestamp", "TIMESTAMP", _normalize_utc(last_file_timestamp).isoformat()
+                "last_file_timestamp", "TIMESTAMP", _normalize_ist(last_file_timestamp).isoformat()
             ),
             bigquery.ScalarQueryParameter("last_batch_id", "STRING", batch_id),
             bigquery.ScalarQueryParameter("rows_loaded", "INT64", int(rows_loaded)),

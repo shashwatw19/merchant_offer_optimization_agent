@@ -3,8 +3,11 @@ CREATE TABLE IF NOT EXISTS `offers_gold.rule_config` (
     parameter STRING NOT NULL,
     value NUMERIC NOT NULL,
     description STRING,
-    updated_at TIMESTAMP,
+    updated_at DATETIME,
     PRIMARY KEY (rule_id, parameter) NOT ENFORCED
+)
+OPTIONS (
+    description = 'Gold dynamic rule configuration table storing R1, R2, and R3 alert thresholds'
 );
 
 MERGE `offers_gold.rule_config` T
@@ -19,7 +22,7 @@ USING (
 ) S
 ON T.rule_id = S.rule_id AND T.parameter = S.parameter
 WHEN MATCHED THEN
-    UPDATE SET value = S.value, description = S.description, updated_at = CURRENT_TIMESTAMP()
+    UPDATE SET value = S.value, description = S.description, updated_at = CURRENT_DATETIME('Asia/Kolkata')
 WHEN NOT MATCHED THEN
     INSERT (rule_id, parameter, value, description, updated_at)
-    VALUES (S.rule_id, S.parameter, S.value, S.description, CURRENT_TIMESTAMP());
+    VALUES (S.rule_id, S.parameter, S.value, S.description, CURRENT_DATETIME('Asia/Kolkata'));
