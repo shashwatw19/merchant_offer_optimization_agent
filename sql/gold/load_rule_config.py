@@ -12,6 +12,7 @@ from google.cloud import bigquery
 from core.bigquery_client import get_bigquery_client
 from core.config import get_config
 from core.logging import logger
+from core.time_utils import now_ist_str
 
 def load_rule_config(csv_path: str = "config/rule_config.csv", batch_id: str = "B_DEFAULT"):
     config = get_config()
@@ -32,7 +33,7 @@ def load_rule_config(csv_path: str = "config/rule_config.csv", batch_id: str = "
                 "parameter": r["parameter"],
                 "value": float(r["value"]),
                 "description": r["description"],
-                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": now_ist_str()
             })
             
     if not rows_to_insert:
@@ -48,7 +49,7 @@ def load_rule_config(csv_path: str = "config/rule_config.csv", batch_id: str = "
                 gold_dataset=config.gcp.gold_dataset,
             )
     else:
-        create_sql = f"CREATE TABLE IF NOT EXISTS `{table_id}` (rule_id STRING, parameter STRING, value NUMERIC, description STRING, updated_at TIMESTAMP)"
+        create_sql = f"CREATE TABLE IF NOT EXISTS `{table_id}` (rule_id STRING, parameter STRING, value NUMERIC, description STRING, updated_at DATETIME)"
     client.query(create_sql).result()
     
     # Overwrite / Sync current configuration values

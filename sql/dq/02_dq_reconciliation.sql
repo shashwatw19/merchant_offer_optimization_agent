@@ -1,4 +1,7 @@
-CREATE OR REPLACE VIEW `offers_gold.v_conservation_audit` AS
+CREATE OR REPLACE VIEW `offers_gold.v_conservation_audit`
+OPTIONS (
+    description = 'DQ conservation audit view reconciling Bronze raw counts against Silver valid and quarantined counts'
+) AS
 WITH bronze_counts AS (
     SELECT 'campaigns' AS entity, COUNT(*) AS bronze_rows FROM `offers_bronze.campaigns_raw`
     UNION ALL

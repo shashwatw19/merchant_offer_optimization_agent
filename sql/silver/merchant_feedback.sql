@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS
 
     PRIMARY KEY (feedback_id) NOT ENFORCED,
     CONSTRAINT fk_silver_merchant_feedback_merchant FOREIGN KEY (merchant_id) REFERENCES `prj-imp-act-campaign.offers_silver.merchants`(merchant_id) NOT ENFORCED
+)
+OPTIONS (
+    description = 'Silver cleansed merchant feedback and operational incident logs with merchant FK validation'
 );
 
 

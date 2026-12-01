@@ -15,7 +15,7 @@ from core.config import get_config
 from core.exceptions import StorageError
 from core.logging import logger
 from core.resilience import TRANSIENT_EXCEPTIONS, classify_error
-from core.time_utils import now_ist_str
+from core.time_utils import now_ist_str, now_ist
 
 _STORAGE_CLIENT: Optional[storage.Client] = None
 _STORAGE_SERVICE_INSTANCE: Optional["GCSStorageService"] = None
@@ -101,7 +101,7 @@ class GCSStorageService:
         date: Optional[datetime] = None,
     ) -> str:
         """Construct standard partitioned path: reports/<category>/YYYY/MM/DD/<execution_id>.<ext>."""
-        dt = date or datetime.now(timezone.utc)
+        dt = date or now_ist()
         clean_ext = extension.lstrip(".")
         return f"{self.prefix}/{category}/{dt.year:04d}/{dt.month:02d}/{dt.day:02d}/{execution_id}.{clean_ext}"
 

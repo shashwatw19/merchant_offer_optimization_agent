@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS `prj-imp-act-campaign.offers_bronze.transactions_raw`
     PRIMARY KEY (txn_id) NOT ENFORCED,
     CONSTRAINT fk_bronze_transactions_customer FOREIGN KEY (customer_id) REFERENCES `prj-imp-act-campaign.offers_bronze.customers_raw`(customer_id) NOT ENFORCED,
     CONSTRAINT fk_bronze_transactions_merchant FOREIGN KEY (merchant_id) REFERENCES `prj-imp-act-campaign.offers_bronze.merchants_raw`(merchant_id) NOT ENFORCED
+)
+OPTIONS (
+    description = 'Bronze raw card transaction events ingested from GCS CSVs'
 );
 
 ALTER TABLE `prj-imp-act-campaign.offers_bronze.transactions_raw`

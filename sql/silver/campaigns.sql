@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS
 
   PRIMARY KEY (campaign_id) NOT ENFORCED,
   CONSTRAINT fk_silver_campaigns_merchant FOREIGN KEY (merchant_id) REFERENCES `prj-imp-act-campaign.offers_silver.merchants`(merchant_id) NOT ENFORCED
+)
+OPTIONS (
+  description = 'Silver cleansed campaign definitions with typed dates, financials, and merchant FK validation'
 );
 
 

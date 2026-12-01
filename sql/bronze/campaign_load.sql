@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS `prj-imp-act-campaign.offers_bronze.campaigns_raw`
   ingestion_ts STRING,
   PRIMARY KEY (campaign_id) NOT ENFORCED,
   CONSTRAINT fk_bronze_campaigns_merchant FOREIGN KEY (merchant_id) REFERENCES `prj-imp-act-campaign.offers_bronze.merchants_raw`(merchant_id) NOT ENFORCED
+)
+OPTIONS (
+  description = 'Bronze raw campaign definitions ingested from GCS CSVs'
 );
 
 INSERT INTO `prj-imp-act-campaign.offers_bronze.campaigns_raw`

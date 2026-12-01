@@ -20,6 +20,9 @@ CREATE OR REPLACE TABLE `prj-imp-act-campaign.offers_gold.gold_campaign_profile`
     PRIMARY KEY (campaign_id) NOT ENFORCED,
     CONSTRAINT fk_gold_campaign_profile_campaign FOREIGN KEY (campaign_id) REFERENCES `prj-imp-act-campaign.offers_silver.campaigns`(campaign_id) NOT ENFORCED,
     CONSTRAINT fk_gold_campaign_profile_merchant FOREIGN KEY (merchant_id) REFERENCES `prj-imp-act-campaign.offers_silver.merchants`(merchant_id) NOT ENFORCED
+)
+OPTIONS (
+    description = 'Gold campaign profile mart combining campaign terms with merchant attributes'
 );
 
 INSERT INTO `prj-imp-act-campaign.offers_gold.gold_campaign_profile` (
