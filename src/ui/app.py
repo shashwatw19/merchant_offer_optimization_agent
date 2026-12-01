@@ -17,10 +17,10 @@ from analytics.catalog import get_metadata_catalog
 from analytics.models import AnalystChatRequest
 from agents.agent import process_alert_async, _enrich_dossier_from_traces, _clean_currency_text
 from agents.chat_service import SafeChatBotService
-from agents.runner import ensure_agent_runs_table
-from agents.tools.alert_store import update_alert_status
+from services.run_store import ensure_agent_runs_table
+from services.alert_store import update_alert_status
 from agents.tools.bigquery_tools import get_campaign_terms
-from agents.tools.report_tools import convert_json_report_to_markdown
+from services.report_converter import convert_json_report_to_markdown
 from core.bigquery_client import execute_query
 from core.config import get_config
 from core.logging import logger
