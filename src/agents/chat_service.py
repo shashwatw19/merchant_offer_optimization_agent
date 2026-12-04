@@ -8,6 +8,7 @@ from analytics.models import AnalystChatRequest, AnalystChatResponse, ChatMessag
 from analytics.service import AnalystChatService
 from analytics.validator import SQLSafetyValidator
 from core.config import get_config
+from agents.adaptive_investigator import AdaptiveAlertInvestigator
 
 ALLOWED_TABLES: Set[str] = set(BUILTIN_TABLE_CATALOG)
 
@@ -37,6 +38,12 @@ class SafeChatBotService:
             genai_client=ai_client,
         )
         self.ai_client = self.service.genai_client
+        self.adaptive_investigator = AdaptiveAlertInvestigator(
+            bq_client=self.analytics_client,
+            catalog=self.service.catalog,
+            model_name=model_name,
+            genai_client=self.ai_client,
+        )
 
     def validate_sql_safety(self, sql: str) -> None:
         result = self.validator.validate(sql)
@@ -100,6 +107,42 @@ class SafeChatBotService:
                 "sql": None,
                 "records_found": 0,
                 "data": [],
+            }
+
+        alert_id = self.adaptive_investigator.extract_alert_id(cleaned_question)
+        if alert_id:
+            investigation = self.adaptive_investigator.investigate(alert_id)
+            if not investigation.get("success"):
+                return {
+                    "success": False,
+                    "error": investigation.get("answer") or "Alert investigation failed.",
+                    "answer": investigation.get("answer") or "Alert investigation failed.",
+                    "sql": None,
+                    "records_found": 0,
+                    "data": [],
+                }
+
+            findings = investigation.get("findings") or []
+            highlights = [
+                str(item.get("observation") or item)
+                for item in findings[:4]
+            ]
+            answer = investigation.get("summary") or "Adaptive alert investigation completed."
+            if highlights:
+                answer += "\n" + "\n".join(f"- {highlight}" for highlight in highlights)
+
+            queries = investigation.get("queries") or []
+            return {
+                "success": True,
+                "error": None,
+                "answer": answer,
+                "sql": queries[-1].get("sql") if queries else None,
+                "records_found": sum(int(q.get("rows_returned") or 0) for q in queries),
+                "data": investigation,
+                "status": investigation.get("status"),
+                "intent": "ADAPTIVE_ALERT_INVESTIGATION",
+                "result_highlights": highlights,
+                "tables_accessed": investigation.get("tables_accessed") or [],
             }
 
         chat_history: List[ChatMessage] = []
