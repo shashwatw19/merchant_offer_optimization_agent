@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS `prj-imp-act-campaign.offers_bronze.merchants_raw`
     batch_id STRING,
     ingestion_ts STRING,
     PRIMARY KEY (merchant_id) NOT ENFORCED
+)
+OPTIONS (
+    description = 'Bronze raw merchant master records ingested from GCS CSVs'
 );
 
 INSERT INTO `prj-imp-act-campaign.offers_bronze.merchants_raw`

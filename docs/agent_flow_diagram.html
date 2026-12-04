@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Code Flow: Which Function Calls Which Tool</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --bg-grid: rgba(15, 23, 42, 0.04);
+      --panel: #ffffff;
+      --panel-border: rgba(15, 23, 42, 0.10);
+      --text: #0f172a;
+      --muted: #475569;
+      --cyan: #0891b2;
+      --blue: #2563eb;
+      --emerald: #059669;
+      --amber: #d97706;
+      --purple: #7c3aed;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      background-color: var(--bg);
+      background-image:
+        linear-gradient(var(--bg-grid) 1px, transparent 1px),
+        linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px);
+      background-size: 28px 28px;
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px 20px 48px;
+      line-height: 1.45;
+    }
+
+    .app {
+      max-width: 1320px;
+      margin: 0 auto;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 16px 22px;
+      border-radius: 16px;
+      background: #ffffff;
+      border: 1px solid var(--panel-border);
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
+      margin-bottom: 14px;
+    }
+
+    .topbar h1 {
+      font-size: clamp(1.2rem, 2.2vw, 1.55rem);
+      font-weight: 800;
+      color: #0f172a;
+    }
+
+    .topbar p {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    /* Controls Bar */
+    .controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      border-radius: 14px;
+      background: #ffffff;
+      border: 1px solid var(--panel-border);
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+      margin-bottom: 14px;
+    }
+
+    .control-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .control-label {
+      font-size: 0.72rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+
+    .pill-btn {
+      appearance: none;
+      border: 1px solid rgba(15, 23, 42, 0.14);
+      background: #ffffff;
+      color: #334155;
+      padding: 7px 13px;
+      border-radius: 10px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .pill-btn:hover {
+      border-color: var(--cyan);
+      color: #0f172a;
+    }
+
+    .pill-btn.active {
+      background: #ecfeff;
+      border-color: var(--cyan);
+      color: #0e7490;
+    }
+
+    .pill-btn.primary {
+      background: linear-gradient(135deg, var(--cyan), var(--blue));
+      color: #ffffff;
+      border-color: transparent;
+      font-weight: 700;
+    }
+
+    select.branch-select {
+      background: #ffffff;
+      color: #0f172a;
+      border: 1px solid rgba(15, 23, 42, 0.18);
+      border-radius: 10px;
+      padding: 7px 12px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      outline: none;
+      cursor: pointer;
+    }
+
+    /* Simple Call Loop Strip */
+    .loop-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border-radius: 12px;
+      background: #eff6ff;
+      border: 1px solid rgba(37, 99, 235, 0.16);
+      margin-bottom: 16px;
+      font-size: 0.78rem;
+      color: #1e293b;
+    }
+
+    .loop-pill {
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: #ffffff;
+      border: 1px solid rgba(15, 23, 42, 0.10);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-weight: 600;
+      transition: all 0.25s ease;
+    }
+
+    .loop-pill.lit {
+      border-color: var(--cyan);
+      background: #ecfeff;
+      color: #0e7490;
+      box-shadow: 0 0 10px rgba(8, 145, 178, 0.2);
+      transform: scale(1.04);
+    }
+
+    /* Main Workspace */
+    .workspace {
+      display: grid;
+      grid-template-columns: 1fr 390px;
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (max-width: 1050px) {
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Flowchart Box */
+    .flow-board {
+      background: #ffffff;
+      border: 1px solid var(--panel-border);
+      border-radius: 18px;
+      padding: 20px 22px;
+      box-shadow: 0 8px 26px rgba(15, 23, 42, 0.05);
+    }
+
+    .flow-board-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+    }
+
+    .flow-board-head h2 {
+      font-size: 0.98rem;
+      font-weight: 800;
+      color: #0f172a;
+    }
+
+    .flow-board-head span {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .flow-chain {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .step-card {
+      display: grid;
+      grid-template-columns: 38px 1fr auto;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 15px;
+      border-radius: 13px;
+      background: #f8fafc;
+      border: 1.5px solid rgba(15, 23, 42, 0.10);
+      cursor: pointer;
+      transition: all 0.25s ease;
+    }
+
+    .step-card:hover {
+      border-color: rgba(8, 145, 178, 0.45);
+      background: #ffffff;
+    }
+
+    .step-num {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: #e2e8f0;
+      color: #334155;
+      font-weight: 800;
+      font-size: 0.88rem;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .step-file {
+      font-size: 0.69rem;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #4f46e5;
+      margin-bottom: 2px;
+    }
+
+    .step-call {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: #0f172a;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      word-break: break-word;
+    }
+
+    .step-why {
+      font-size: 0.79rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .step-status {
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #475569;
+      white-space: nowrap;
+    }
+
+    .step-card.is-active {
+      background: #ecfeff;
+      border-color: var(--cyan);
+      transform: scale(1.012);
+      box-shadow: 0 6px 20px rgba(8, 145, 178, 0.16);
+    }
+
+    .step-card.is-active .step-num {
+      background: var(--cyan);
+      color: #ffffff;
+    }
+
+    .step-card.is-active .step-status {
+      background: var(--cyan);
+      color: #ffffff;
+    }
+
+    .step-card.is-done {
+      background: #f0fdf4;
+      border-color: rgba(5, 150, 105, 0.35);
+    }
+
+    .step-card.is-done .step-num {
+      background: var(--emerald);
+      color: #ffffff;
+    }
+
+    .step-card.is-done .step-status {
+      background: #d1fae5;
+      color: #047857;
+    }
+
+    /* Animated Arrow Between Steps */
+    .flow-connector {
+      position: relative;
+      height: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .connector-line {
+      width: 3px;
+      height: 100%;
+      background: #cbd5e1;
+      border-radius: 2px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .connector-arrow {
+      position: absolute;
+      bottom: -2px;
+      font-size: 11px;
+      color: #94a3b8;
+      line-height: 1;
+    }
+
+    .flow-connector.is-flowing .connector-line {
+      background: #bae6fd;
+    }
+
+    .flow-connector.is-flowing .connector-line::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: -12px;
+      width: 100%;
+      height: 12px;
+      background: linear-gradient(180deg, transparent, var(--cyan));
+      animation: dropPacket 0.6s linear infinite;
+    }
+
+    .flow-connector.is-flowing .connector-arrow {
+      color: var(--cyan);
+    }
+
+    .flow-connector.is-passed .connector-line {
+      background: var(--emerald);
+    }
+
+    .flow-connector.is-passed .connector-arrow {
+      color: var(--emerald);
+    }
+
+    @keyframes dropPacket {
+      0% { top: -12px; }
+      100% { top: 24px; }
+    }
+
+    /* Right Inspector */
+    .inspector {
+      position: sticky;
+      top: 18px;
+      border-radius: 18px;
+      background: #ffffff;
+      border: 1px solid var(--panel-border);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      box-shadow: 0 8px 26px rgba(15, 23, 42, 0.05);
+    }
+
+    .inspector-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+      padding-bottom: 10px;
+    }
+
+    .inspector-head h2 {
+      font-size: 0.96rem;
+      font-weight: 800;
+    }
+
+    .step-counter {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: #ecfeff;
+      color: var(--cyan);
+      border: 1px solid rgba(8, 145, 178, 0.25);
+    }
+
+    .current-box {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: #f8fafc;
+      border: 1px solid rgba(8, 145, 178, 0.25);
+    }
+
+    .current-where {
+      font-size: 0.72rem;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: var(--purple);
+      margin-bottom: 4px;
+    }
+
+    .current-title {
+      font-size: 0.94rem;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #0f172a;
+      margin-bottom: 4px;
+    }
+
+    .current-desc {
+      font-size: 0.8rem;
+      color: #334155;
+    }
+
+    .code-label {
+      font-size: 0.68rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .code-block {
+      background: #f1f5f9;
+      border: 1px solid rgba(15, 23, 42, 0.1);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.75rem;
+      color: #0369a1;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* Tools Strip */
+    .tools-overview {
+      margin-top: 16px;
+      padding: 14px 18px;
+      border-radius: 16px;
+      background: #ffffff;
+      border: 1px solid var(--panel-border);
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+    }
+
+    .tools-overview h3 {
+      font-size: 0.84rem;
+      font-weight: 800;
+      margin-bottom: 10px;
+    }
+
+    .tools-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .mini-tool {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.74rem;
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      color: #64748b;
+    }
+
+    .mini-tool.used {
+      background: #eff6ff;
+      border-color: rgba(37, 99, 235, 0.3);
+      color: #1d4ed8;
+      font-weight: 600;
+    }
+
+    .mini-tool.active-now {
+      background: #ecfeff;
+      border-color: var(--cyan);
+      color: #0e7490;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div>
+        <h1>Code Execution Flow: Functions &amp; Tools</h1>
+        <p>Simple code-level view showing <strong>which Python function calls which tool</strong> from start to finish.</p>
+      </div>
+      <div class="control-group">
+        <span class="control-label">Speed</span>
+        <button class="pill-btn" onclick="setSpeed(1800, this)">Slow</button>
+        <button class="pill-btn active" onclick="setSpeed(1200, this)">Normal</button>
+        <button class="pill-btn" onclick="setSpeed(650, this)">Fast</button>
+      </div>
+    </header>
+
+    <section class="controls-bar">
+      <div class="control-group">
+        <span class="control-label">Rule</span>
+        <button class="pill-btn active" id="btn-r1" onclick="selectRule('R1')">R1 (Low Redemption)</button>
+        <button class="pill-btn" id="btn-r2" onclick="selectRule('R2')">R2 (Velocity Drop)</button>
+        <button class="pill-btn" id="btn-r3" onclick="selectRule('R3')">R3 (Acquisition)</button>
+      </div>
+
+      <div class="control-group">
+        <span class="control-label">Case</span>
+        <select id="branch-select" class="branch-select" onchange="selectBranch(this.value)"></select>
+      </div>
+
+      <div class="control-group">
+        <button class="pill-btn primary" id="btn-play" onclick="togglePlay()">▶ Play</button>
+        <button class="pill-btn" onclick="prevStep()">◀ Back</button>
+        <button class="pill-btn" onclick="nextStep()">Next ▶</button>
+        <button class="pill-btn" onclick="resetFlow()">↺ Reset</button>
+      </div>
+    </section>
+
+    <div class="loop-strip">
+      <span style="font-weight: 700;">When <code>target_runner.run_async()</code> calls a tool:</span>
+      <span class="loop-pill" id="m-llm">before_model()</span>
+      <span>&rarr;</span>
+      <span class="loop-pill" id="m-before">before_tool()</span>
+      <span>&rarr;</span>
+      <span class="loop-pill" id="m-exec">Python Tool Function</span>
+      <span>&rarr;</span>
+      <span class="loop-pill" id="m-after">after_tool()</span>
+    </div>
+
+    <div class="workspace">
+      <div class="flow-board">
+        <div class="flow-board-head">
+          <h2 id="flow-heading">Call Sequence</h2>
+          <span>Click any box to see details</span>
+        </div>
+        <div class="flow-chain" id="flow-chain"></div>
+      </div>
+
+      <aside class="inspector">
+        <div class="inspector-head">
+          <h2>Function Details</h2>
+          <span class="step-counter" id="step-counter">Step 0 / 0</span>
+        </div>
+
+        <div class="current-box">
+          <div class="current-where" id="action-where">READY</div>
+          <div class="current-title" id="action-title">Press ▶ Play</div>
+          <div class="current-desc" id="action-desc">
+            Watch step-by-step which function calls which tool in your code.
+          </div>
+        </div>
+
+        <div>
+          <div class="code-label">Function Call (Code)</div>
+          <pre class="code-block" id="code-payload">// Waiting to start...</pre>
+        </div>
+
+        <div>
+          <div class="code-label">Return Value</div>
+          <pre class="code-block" id="code-response" style="color: #047857;">// No output yet</pre>
+        </div>
+      </aside>
+    </div>
+
+    <div class="tools-overview">
+      <h3>9 Tools in <code>ALL_TOOLS</code> (<code>src/agents/tools/</code>)</h3>
+      <div class="tools-pills">
+        <span class="mini-tool" data-tool="get_campaign_terms">get_campaign_terms</span>
+        <span class="mini-tool" data-tool="get_campaign_performance">get_campaign_performance</span>
+        <span class="mini-tool" data-tool="get_spend_distribution">get_spend_distribution</span>
+        <span class="mini-tool" data-tool="get_comparable_campaigns">get_comparable_campaigns</span>
+        <span class="mini-tool" data-tool="get_delivery_metrics">get_delivery_metrics</span>
+        <span class="mini-tool" data-tool="get_customer_reviews">get_customer_reviews</span>
+        <span class="mini-tool" data-tool="get_merchant_feedback">get_merchant_feedback</span>
+        <span class="mini-tool" data-tool="validate_proposal">validate_proposal</span>
+        <span class="mini-tool" data-tool="simulate_campaign_change">simulate_campaign_change</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const PLAYBOOKS = {
+      R1: {
+        label: "R1 (Low Redemption)",
+        branches: {
+          A: {
+            name: "Case A: High min_spend",
+            steps: [
+              { where: "run_alert_pipeline.py -> main()", call: "fetch_pending_alerts() -> update_alert_status('PROCESSING')", why: "Gets OPEN alerts from BigQuery and marks alert as PROCESSING.", payload: 'alerts = fetch_pending_alerts()\nupdate_alert_status(alert_id, "PROCESSING")', response: 'alert = {"alert_id": "ALT_R1_1042", "campaign_id": "CMP_1042", "rule_id": "R1"}' },
+              { where: "run_alert_pipeline.py -> agent.py", call: "process_alert_async(alert) -> get_runner_for_rule('R1')", why: "Starts agent and picks the R1 runner with ALL_TOOLS.", payload: 'target_runner = get_runner_for_rule("R1")\nprompt = format_investigation_prompt(alert)', response: 'InMemoryRunner(agent="merchant_offer_agent_r1")' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_terms", call: "get_campaign_terms(campaign_id)", why: "Reads min_spend (2000), cashback %, and merchant_id.", payload: 'get_campaign_terms(campaign_id="CMP_1042")', response: '{"merchant_id": "M_881", "min_spend": 2000, "cashback_pct": 10}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_performance", call: "get_campaign_performance(campaign_id)", why: "Reads targeted, delivered, and redeemed counts.", payload: 'get_campaign_performance(campaign_id="CMP_1042")', response: '{"targeted": 5000, "redeemers": 120, "redemption_rate": 2.4}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_spend_distribution", call: "get_spend_distribution(merchant_id)", why: "Checks customer spend. Median is 750 vs min_spend 2000.", payload: 'get_spend_distribution(merchant_id="M_881")', response: '{"p25": 480, "median_p50": 750, "p75": 1120}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_comparable_campaigns", call: "get_comparable_campaigns(campaign_id)", why: "Checks min_spend of similar merchants.", payload: 'get_comparable_campaigns(campaign_id="CMP_1042", limit=5)', response: '{"peers": [{"min_spend": 1000, "rate": 8.2}]}' },
+              { where: "target_runner.run_async() -> policy_tools.py", tool: "validate_proposal", call: "validate_proposal('ADJUST_THRESHOLD', {'min_spend': 1000})", why: "Checks if new min_spend=1000 is allowed by policy.", payload: 'validate_proposal(action_type="ADJUST_THRESHOLD", proposed_params={"min_spend": 1000})', response: '{"valid": true}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "simulate_campaign_change", call: "simulate_campaign_change(campaign_id, min_spend=1000)", why: "Tests min_spend=1000 on old transactions to count new redeemers.", payload: 'simulate_campaign_change(campaign_id="CMP_1042", min_spend=1000)', response: '{"projected_redeemers": 395, "projected_rate": 7.9}' },
+              { where: "agent.py -> validation/", call: "extract_json_report() -> enforce_safety_override() -> CitationVerifier()", why: "Parses JSON output and checks numbers & safety rules.", payload: 'parsed = extract_json_report(final_text)\nenforce_safety_override(dossier_obj)\nCitationVerifier().verify(dossier_obj)', response: '{"valid": true}' },
+              { where: "agent.py -> run_alert_pipeline.py", call: "persist_agent_run() -> tracer.write_trace() -> update_alert_status('RESOLVED')", why: "Saves run to BigQuery, writes JSONL file, and marks alert RESOLVED.", payload: 'persist_agent_run(...)\ntracer.write_trace(...)\nupdate_alert_status(alert_id, "RESOLVED")', response: '{"status": "RESOLVED"}' }
+            ]
+          },
+          B: {
+            name: "Case B: Delivery / City Mismatch",
+            steps: [
+              { where: "run_alert_pipeline.py -> main()", call: "fetch_pending_alerts() -> update_alert_status('PROCESSING')", why: "Gets OPEN R1 alert from BigQuery.", payload: 'fetch_pending_alerts()', response: '{"alert_id": "ALT_R1_2011", "campaign_id": "CMP_2011"}' },
+              { where: "run_alert_pipeline.py -> agent.py", call: "process_alert_async(alert) -> get_runner_for_rule('R1')", why: "Starts R1 runner.", payload: 'get_runner_for_rule("R1")', response: 'InMemoryRunner(agent="merchant_offer_agent_r1")' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_terms", call: "get_campaign_terms(campaign_id)", why: "Reads min_spend (600) and merchant city.", payload: 'get_campaign_terms(campaign_id="CMP_2011")', response: '{"min_spend": 600, "city": "Bengaluru"}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_performance", call: "get_campaign_performance(campaign_id)", why: "Reads targeted, delivered, and redeemed counts.", payload: 'get_campaign_performance(campaign_id="CMP_2011")', response: '{"targeted": 8000, "delivered": 2800, "redemption_rate": 1.8}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_spend_distribution", call: "get_spend_distribution(merchant_id)", why: "Median spend is 720 (>= 600), so min_spend is not the issue.", payload: 'get_spend_distribution(merchant_id="M_404")', response: '{"median_p50": 720}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_delivery_metrics", call: "get_delivery_metrics(campaign_id)", why: "Checks push delivery rate (35%) and city mismatch (62%).", payload: 'get_delivery_metrics(campaign_id="CMP_2011")', response: '{"delivery_rate_pct": 35.0, "city_mismatch_pct": 62.0}' },
+              { where: "agent.py -> validation/", call: "extract_json_report() -> CitationVerifier()", why: "Parses JSON and verifies numbers.", payload: 'CitationVerifier().verify(dossier_obj)', response: '{"valid": true}' },
+              { where: "agent.py -> run_alert_pipeline.py", call: "persist_agent_run() -> update_alert_status('RESOLVED')", why: "Saves run and marks alert RESOLVED.", payload: 'update_alert_status("ALT_R1_2011", "RESOLVED")', response: '{"status": "RESOLVED"}' }
+            ]
+          },
+          C: {
+            name: "Case C: Bad Reviews / Merchant Issue",
+            steps: [
+              { where: "run_alert_pipeline.py -> main()", call: "fetch_pending_alerts() -> update_alert_status('PROCESSING')", why: "Gets OPEN R1 alert.", payload: 'fetch_pending_alerts()', response: '{"alert_id": "ALT_R1_3099"}' },
+              { where: "run_alert_pipeline.py -> agent.py", call: "process_alert_async(alert) -> get_runner_for_rule('R1')", why: "Starts R1 runner.", payload: 'get_runner_for_rule("R1")', response: 'InMemoryRunner(agent="merchant_offer_agent_r1")' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_terms", call: "get_campaign_terms(campaign_id)", why: "Gets merchant_id and terms.", payload: 'get_campaign_terms(campaign_id="CMP_3099")', response: '{"merchant_id": "M_909", "min_spend": 500}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_performance", call: "get_campaign_performance(campaign_id)", why: "Checks redemption rate (1.2%).", payload: 'get_campaign_performance(campaign_id="CMP_3099")', response: '{"redemption_rate": 1.2}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_customer_reviews", call: "get_customer_reviews(merchant_id)", why: "Reads customer reviews & ratings.", payload: 'get_customer_reviews(merchant_id="M_909", limit=20)', response: '{"avg_rating": 1.9, "themes": ["billing_dispute", "hygiene"]}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_merchant_feedback", call: "get_merchant_feedback(merchant_id)", why: "Reads merchant POS/service issue logs.", payload: 'get_merchant_feedback(merchant_id="M_909", limit=20)', response: '{"open_incidents": 3, "pos_issues": true}' },
+              { where: "agent.py -> validation/", call: "enforce_safety_override() -> CitationVerifier()", why: "Blocks KEEP recommendation when issues exist.", payload: 'enforce_safety_override(dossier_obj)', response: '{"valid": true}' },
+              { where: "agent.py -> run_alert_pipeline.py", call: "persist_agent_run() -> update_alert_status('RESOLVED')", why: "Saves run and marks alert RESOLVED.", payload: 'update_alert_status("ALT_R1_3099", "RESOLVED")', response: '{"status": "RESOLVED"}' }
+            ]
+          }
+        }
+      },
+      R2: {
+        label: "R2 (Velocity Drop)",
+        branches: {
+          A: {
+            name: "Case A: Store Closed / POS Issue",
+            steps: [
+              { where: "run_alert_pipeline.py -> main()", call: "fetch_pending_alerts() -> update_alert_status('PROCESSING')", why: "Gets OPEN R2 alert.", payload: 'fetch_pending_alerts()', response: '{"alert_id": "ALT_R2_501", "rule_id": "R2"}' },
+              { where: "run_alert_pipeline.py -> agent.py", call: "process_alert_async(alert) -> get_runner_for_rule('R2')", why: "Starts R2 runner.", payload: 'get_runner_for_rule("R2")', response: 'InMemoryRunner(agent="merchant_offer_agent_r2")' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_terms", call: "get_campaign_terms(campaign_id)", why: "Reads terms and merchant_id.", payload: 'get_campaign_terms(campaign_id="CMP_501")', response: '{"merchant_id": "M_501", "min_spend": 1000}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_performance", call: "get_campaign_performance(campaign_id)", why: "Finds Period 1 vs Period 2 drop (-68.9%).", payload: 'get_campaign_performance(campaign_id="CMP_501")', response: '{"p1_daily": 45, "p2_daily": 14}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_merchant_feedback", call: "get_merchant_feedback(merchant_id)", why: "Finds store closure / POS upgrade note.", payload: 'get_merchant_feedback(merchant_id="M_501")', response: '{"incident": "Store closed for renovation"}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_customer_reviews", call: "get_customer_reviews(merchant_id)", why: "Confirms reviews mention closed store.", payload: 'get_customer_reviews(merchant_id="M_501")', response: '{"mentions": ["store closed"]}' },
+              { where: "agent.py -> validation/", call: "enforce_safety_override() -> CitationVerifier()", why: "Checks safety rules & citations.", payload: 'enforce_safety_override(dossier_obj)', response: '{"valid": true}' },
+              { where: "agent.py -> run_alert_pipeline.py", call: "persist_agent_run() -> update_alert_status('RESOLVED')", why: "Saves run and marks alert RESOLVED.", payload: 'update_alert_status("ALT_R2_501", "RESOLVED")', response: '{"status": "RESOLVED"}' }
+            ]
+          },
+          B: {
+            name: "Case B: High min_spend",
+            steps: [
+              { where: "run_alert_pipeline.py -> main()", call: "fetch_pending_alerts() -> update_alert_status('PROCESSING')", why: "Gets OPEN R2 alert.", payload: 'fetch_pending_alerts()', response: '{"alert_id": "ALT_R2_502"}' },
+              { where: "run_alert_pipeline.py -> agent.py", call: "process_alert_async(alert) -> get_runner_for_rule('R2')", why: "Starts R2 runner.", payload: 'get_runner_for_rule("R2")', response: 'InMemoryRunner(agent="merchant_offer_agent_r2")' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_terms", call: "get_campaign_terms(campaign_id)", why: "Reads min_spend (2200).", payload: 'get_campaign_terms(campaign_id="CMP_502")', response: '{"min_spend": 2200}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_performance", call: "get_campaign_performance(campaign_id)", why: "Checks Period 2 drop.", payload: 'get_campaign_performance(campaign_id="CMP_502")', response: '{"drop_pct": -55.0}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_spend_distribution", call: "get_spend_distribution(merchant_id)", why: "Finds median spend is 1100 vs min_spend 2200.", payload: 'get_spend_distribution(merchant_id="M_502")', response: '{"median_p50": 1100}' },
+              { where: "target_runner.run_async() -> policy_tools.py", tool: "validate_proposal", call: "validate_proposal('ADJUST_THRESHOLD', {'min_spend': 1250})", why: "Checks if min_spend=1250 is allowed.", payload: 'validate_proposal(action_type="ADJUST_THRESHOLD", proposed_params={"min_spend": 1250})', response: '{"valid": true}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "simulate_campaign_change", call: "simulate_campaign_change(campaign_id, min_spend=1250)", why: "Tests min_spend=1250 on past transactions.", payload: 'simulate_campaign_change(campaign_id="CMP_502", min_spend=1250)', response: '{"uplift_pct": "+142%"}' },
+              { where: "agent.py -> validation/", call: "CitationVerifier()", why: "Verifies numbers in report.", payload: 'CitationVerifier().verify(dossier_obj)', response: '{"valid": true}' },
+              { where: "agent.py -> run_alert_pipeline.py", call: "persist_agent_run() -> update_alert_status('RESOLVED')", why: "Saves run and marks alert RESOLVED.", payload: 'update_alert_status("ALT_R2_502", "RESOLVED")', response: '{"status": "RESOLVED"}' }
+            ]
+          },
+          C: {
+            name: "Case C: Delivery Drop",
+            steps: [
+              { where: "run_alert_pipeline.py -> main()", call: "fetch_pending_alerts() -> update_alert_status('PROCESSING')", why: "Gets OPEN R2 alert.", payload: 'fetch_pending_alerts()', response: '{"alert_id": "ALT_R2_503"}' },
+              { where: "run_alert_pipeline.py -> agent.py", call: "process_alert_async(alert) -> get_runner_for_rule('R2')", why: "Starts R2 runner.", payload: 'get_runner_for_rule("R2")', response: 'InMemoryRunner(agent="merchant_offer_agent_r2")' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_terms", call: "get_campaign_terms(campaign_id)", why: "Reads terms.", payload: 'get_campaign_terms(campaign_id="CMP_503")', response: '{"min_spend": 750}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_performance", call: "get_campaign_performance(campaign_id)", why: "Confirms Period 2 drop.", payload: 'get_campaign_performance(campaign_id="CMP_503")', response: '{"drop_pct": -61.0}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_delivery_metrics", call: "get_delivery_metrics(campaign_id)", why: "Finds push delivery dropped to 18.5%.", payload: 'get_delivery_metrics(campaign_id="CMP_503")', response: '{"p2_delivery_rate_pct": 18.5}' },
+              { where: "agent.py -> validation/", call: "CitationVerifier()", why: "Verifies numbers in report.", payload: 'CitationVerifier().verify(dossier_obj)', response: '{"valid": true}' },
+              { where: "agent.py -> run_alert_pipeline.py", call: "persist_agent_run() -> update_alert_status('RESOLVED')", why: "Saves run and marks alert RESOLVED.", payload: 'update_alert_status("ALT_R2_503", "RESOLVED")', response: '{"status": "RESOLVED"}' }
+            ]
+          }
+        }
+      },
+      R3: {
+        label: "R3 (Acquisition)",
+        branches: {
+          A: {
+            name: "Case A: Repeat Customers in Audience",
+            steps: [
+              { where: "run_alert_pipeline.py -> main()", call: "fetch_pending_alerts() -> update_alert_status('PROCESSING')", why: "Gets OPEN R3 alert.", payload: 'fetch_pending_alerts()', response: '{"alert_id": "ALT_R3_701"}' },
+              { where: "run_alert_pipeline.py -> agent.py", call: "process_alert_async(alert) -> get_runner_for_rule('R3')", why: "Starts R3 runner.", payload: 'get_runner_for_rule("R3")', response: 'InMemoryRunner(agent="merchant_offer_agent_r3")' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_terms", call: "get_campaign_terms(campaign_id)", why: "Checks objective = 'ACQUIRE_NEW'.", payload: 'get_campaign_terms(campaign_id="CMP_701")', response: '{"objective": "ACQUIRE_NEW", "min_spend": 1000}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_performance", call: "get_campaign_performance(campaign_id)", why: "Checks existing vs new customer count.", payload: 'get_campaign_performance(campaign_id="CMP_701")', response: '{"total_redeemers": 320, "existing_customers": 269}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_delivery_metrics", call: "get_delivery_metrics(campaign_id)", why: "Finds repeat customers in dispatch list.", payload: 'get_delivery_metrics(campaign_id="CMP_701")', response: '{"repeat_shoppers_in_dispatch_pct": 78.4}' },
+              { where: "agent.py -> validation/", call: "CitationVerifier()", why: "Verifies numbers in report.", payload: 'CitationVerifier().verify(dossier_obj)', response: '{"valid": true}' },
+              { where: "agent.py -> run_alert_pipeline.py", call: "persist_agent_run() -> update_alert_status('RESOLVED')", why: "Saves run and marks alert RESOLVED.", payload: 'update_alert_status("ALT_R3_701", "RESOLVED")', response: '{"status": "RESOLVED"}' }
+            ]
+          },
+          B: {
+            name: "Case B: High min_spend for New Users",
+            steps: [
+              { where: "run_alert_pipeline.py -> main()", call: "fetch_pending_alerts() -> update_alert_status('PROCESSING')", why: "Gets OPEN R3 alert.", payload: 'fetch_pending_alerts()', response: '{"alert_id": "ALT_R3_702"}' },
+              { where: "run_alert_pipeline.py -> agent.py", call: "process_alert_async(alert) -> get_runner_for_rule('R3')", why: "Starts R3 runner.", payload: 'get_runner_for_rule("R3")', response: 'InMemoryRunner(agent="merchant_offer_agent_r3")' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_terms", call: "get_campaign_terms(campaign_id)", why: "Reads min_spend (2000).", payload: 'get_campaign_terms(campaign_id="CMP_702")', response: '{"objective": "ACQUIRE_NEW", "min_spend": 2000}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_performance", call: "get_campaign_performance(campaign_id)", why: "Checks existing customer share (81.2%).", payload: 'get_campaign_performance(campaign_id="CMP_702")', response: '{"existing_share_pct": 81.2}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_spend_distribution", call: "get_spend_distribution(merchant_id)", why: "Median spend is 850 vs min_spend 2000.", payload: 'get_spend_distribution(merchant_id="M_702")', response: '{"median_p50": 850}' },
+              { where: "target_runner.run_async() -> policy_tools.py", tool: "validate_proposal", call: "validate_proposal('ADJUST_THRESHOLD', {'min_spend': 1000})", why: "Checks if min_spend=1000 is allowed.", payload: 'validate_proposal(action_type="ADJUST_THRESHOLD", proposed_params={"min_spend": 1000})', response: '{"valid": true}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "simulate_campaign_change", call: "simulate_campaign_change(campaign_id, min_spend=1000)", why: "Tests min_spend=1000 on past transactions.", payload: 'simulate_campaign_change(campaign_id="CMP_702", min_spend=1000)', response: '{"projected_new_redeemers": "+190%"}' },
+              { where: "agent.py -> validation/", call: "CitationVerifier()", why: "Verifies numbers in report.", payload: 'CitationVerifier().verify(dossier_obj)', response: '{"valid": true}' },
+              { where: "agent.py -> run_alert_pipeline.py", call: "persist_agent_run() -> update_alert_status('RESOLVED')", why: "Saves run and marks alert RESOLVED.", payload: 'update_alert_status("ALT_R3_702", "RESOLVED")', response: '{"status": "RESOLVED"}' }
+            ]
+          },
+          C: {
+            name: "Case C: Staff Applying Code at POS",
+            steps: [
+              { where: "run_alert_pipeline.py -> main()", call: "fetch_pending_alerts() -> update_alert_status('PROCESSING')", why: "Gets OPEN R3 alert.", payload: 'fetch_pending_alerts()', response: '{"alert_id": "ALT_R3_703"}' },
+              { where: "run_alert_pipeline.py -> agent.py", call: "process_alert_async(alert) -> get_runner_for_rule('R3')", why: "Starts R3 runner.", payload: 'get_runner_for_rule("R3")', response: 'InMemoryRunner(agent="merchant_offer_agent_r3")' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_terms", call: "get_campaign_terms(campaign_id)", why: "Reads terms.", payload: 'get_campaign_terms(campaign_id="CMP_703")', response: '{"objective": "ACQUIRE_NEW"}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_campaign_performance", call: "get_campaign_performance(campaign_id)", why: "Checks existing customer share (88%).", payload: 'get_campaign_performance(campaign_id="CMP_703")', response: '{"existing_share_pct": 88.0}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_customer_reviews", call: "get_customer_reviews(merchant_id)", why: "Reads reviews mentioning cashier applying promo code.", payload: 'get_customer_reviews(merchant_id="M_703")', response: '{"mentions": ["cashier applied discount for everyone"]}' },
+              { where: "target_runner.run_async() -> bigquery_tools.py", tool: "get_merchant_feedback", call: "get_merchant_feedback(merchant_id)", why: "Reads merchant staff notes.", payload: 'get_merchant_feedback(merchant_id="M_703")', response: '{"staff_audit_needed": true}' },
+              { where: "agent.py -> validation/", call: "enforce_safety_override() -> CitationVerifier()", why: "Checks safety rules & citations.", payload: 'enforce_safety_override(dossier_obj)', response: '{"valid": true}' },
+              { where: "agent.py -> run_alert_pipeline.py", call: "persist_agent_run() -> update_alert_status('RESOLVED')", why: "Saves run and marks alert RESOLVED.", payload: 'update_alert_status("ALT_R3_703", "RESOLVED")', response: '{"status": "RESOLVED"}' }
+            ]
+          }
+        }
+      }
+    };
+
+    let currentRule = "R1";
+    let currentBranch = "A";
+    let currentStep = -1;
+    let isPlaying = false;
+    let timer = null;
+    let speedMs = 1200;
+
+    function getSteps() {
+      return PLAYBOOKS[currentRule].branches[currentBranch].steps;
+    }
+
+    function populateBranches() {
+      const sel = document.getElementById("branch-select");
+      const branches = PLAYBOOKS[currentRule].branches;
+      sel.innerHTML = "";
+      Object.entries(branches).forEach(([key, val]) => {
+        const opt = document.createElement("option");
+        opt.value = key;
+        opt.textContent = val.name;
+        sel.appendChild(opt);
+      });
+      sel.value = currentBranch;
+    }
+
+    function selectRule(ruleId) {
+      stopPlay();
+      currentRule = ruleId;
+      currentBranch = "A";
+      document.querySelectorAll("[id^='btn-r']").forEach(b => b.classList.remove("active"));
+      document.getElementById("btn-" + ruleId.toLowerCase()).classList.add("active");
+      populateBranches();
+      resetFlow();
+    }
+
+    function selectBranch(branchKey) {
+      stopPlay();
+      currentBranch = branchKey;
+      resetFlow();
+    }
+
+    function setSpeed(ms, btn) {
+      speedMs = ms;
+      btn.parentElement.querySelectorAll(".pill-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      if (isPlaying) {
+        clearInterval(timer);
+        timer = setInterval(advanceStep, speedMs);
+      }
+    }
+
+    function renderFlowChain() {
+      const steps = getSteps();
+      const chain = document.getElementById("flow-chain");
+      document.getElementById("flow-heading").textContent =
+        `${PLAYBOOKS[currentRule].label} — ${PLAYBOOKS[currentRule].branches[currentBranch].name}`;
+
+      chain.innerHTML = "";
+
+      steps.forEach((s, idx) => {
+        const card = document.createElement("div");
+        card.className = "step-card";
+        card.id = "step-card-" + idx;
+        card.onclick = () => { stopPlay(); goToStep(idx); };
+
+        card.innerHTML = `
+          <div class="step-num">${idx + 1}</div>
+          <div>
+            <div class="step-file">${s.where}</div>
+            <div class="step-call">${s.call}</div>
+            <div class="step-why">${s.why}</div>
+          </div>
+          <span class="step-status" id="step-status-${idx}">Waiting</span>
+        `;
+        chain.appendChild(card);
+
+        if (idx < steps.length - 1) {
+          const conn = document.createElement("div");
+          conn.className = "flow-connector";
+          conn.id = "flow-conn-" + idx;
+          conn.innerHTML = `<div class="connector-line"></div><span class="connector-arrow">&#9660;</span>`;
+          chain.appendChild(conn);
+        }
+      });
+
+      const usedTools = new Set(steps.filter(s => s.tool).map(s => s.tool));
+      document.querySelectorAll(".mini-tool").forEach(el => {
+        el.classList.remove("used", "active-now");
+        if (usedTools.has(el.dataset.tool)) el.classList.add("used");
+      });
+    }
+
+    function highlightLoop(isToolStep) {
+      const ids = ["m-llm", "m-before", "m-exec", "m-after"];
+      ids.forEach(id => document.getElementById(id).classList.remove("lit"));
+      if (!isToolStep) return;
+
+      document.getElementById("m-llm").classList.add("lit");
+      setTimeout(() => {
+        document.getElementById("m-before").classList.add("lit");
+        document.getElementById("m-exec").classList.add("lit");
+      }, Math.min(220, speedMs * 0.2));
+      setTimeout(() => {
+        document.getElementById("m-after").classList.add("lit");
+      }, Math.min(480, speedMs * 0.45));
+    }
+
+    function goToStep(idx) {
+      const steps = getSteps();
+      if (idx < 0 || idx >= steps.length) return;
+      currentStep = idx;
+
+      steps.forEach((s, i) => {
+        const card = document.getElementById("step-card-" + i);
+        const status = document.getElementById("step-status-" + i);
+        const conn = document.getElementById("flow-conn-" + i);
+
+        card.classList.remove("is-active", "is-done");
+        if (conn) conn.classList.remove("is-flowing", "is-passed");
+
+        if (i < idx) {
+          card.classList.add("is-done");
+          status.textContent = "Done ✓";
+          if (conn) conn.classList.add("is-passed");
+        } else if (i === idx) {
+          card.classList.add("is-active");
+          status.textContent = s.tool ? "Calling Tool" : "Running";
+          if (conn) conn.classList.add("is-flowing");
+          card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        } else {
+          status.textContent = "Waiting";
+        }
+      });
+
+      const step = steps[idx];
+      document.getElementById("step-counter").textContent = `Step ${idx + 1} / ${steps.length}`;
+      document.getElementById("action-where").textContent = step.where;
+      document.getElementById("action-title").textContent = step.call;
+      document.getElementById("action-desc").textContent = step.why;
+      document.getElementById("code-payload").textContent = step.payload;
+      document.getElementById("code-response").textContent = step.response;
+
+      document.querySelectorAll(".mini-tool").forEach(el => {
+        el.classList.toggle("active-now", step.tool && el.dataset.tool === step.tool);
+      });
+
+      highlightLoop(Boolean(step.tool));
+    }
+
+    function advanceStep() {
+      const steps = getSteps();
+      if (currentStep + 1 < steps.length) {
+        goToStep(currentStep + 1);
+      } else {
+        stopPlay();
+      }
+    }
+
+    function togglePlay() {
+      if (isPlaying) {
+        stopPlay();
+      } else {
+        isPlaying = true;
+        document.getElementById("btn-play").textContent = "⏸ Pause";
+        if (currentStep >= getSteps().length - 1) currentStep = -1;
+        advanceStep();
+        timer = setInterval(advanceStep, speedMs);
+      }
+    }
+
+    function stopPlay() {
+      isPlaying = false;
+      clearInterval(timer);
+      document.getElementById("btn-play").textContent = "▶ Play";
+    }
+
+    function nextStep() {
+      stopPlay();
+      advanceStep();
+    }
+
+    function prevStep() {
+      stopPlay();
+      if (currentStep > 0) goToStep(currentStep - 1);
+    }
+
+    function resetFlow() {
+      stopPlay();
+      currentStep = -1;
+      renderFlowChain();
+      const steps = getSteps();
+      document.getElementById("step-counter").textContent = `Step 0 / ${steps.length}`;
+      document.getElementById("action-where").textContent = "READY";
+      document.getElementById("action-title").textContent = "Press ▶ Play";
+      document.getElementById("action-desc").textContent =
+        "Watch step-by-step which function calls which tool in your code.";
+      document.getElementById("code-payload").textContent = "// Waiting to start...";
+      document.getElementById("code-response").textContent = "// No output yet";
+      highlightLoop(false);
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      populateBranches();
+      resetFlow();
+    });
+  </script>
+</body>
+</html>

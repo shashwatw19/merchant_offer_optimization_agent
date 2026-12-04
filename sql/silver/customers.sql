@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS
     customer_id STRING NOT NULL,
     city STRING,
     segment STRING,
+    email STRING,
+    phone STRING,
+    account_number STRING,
     marketing_eligible BOOL,
     card_status STRING,
 
@@ -32,6 +35,8 @@ CREATE TABLE IF NOT EXISTS
 OPTIONS (
     description = "Silver customer master table with standardized city and audit fields"
 );
+
+
 
 
 /* ==========================================================
@@ -49,6 +54,12 @@ WITH raw_data AS (
         TRIM(city) AS city_raw,
 
         TRIM(segment) AS segment,
+
+        LOWER(TRIM(email)) AS email,
+
+        TRIM(phone) AS phone,
+
+        TRIM(account_number) AS account_number,
 
         r.batch_id AS batch_id,
 
@@ -114,6 +125,12 @@ validated AS (
         city_standard_name AS city,
 
         segment,
+
+        email,
+
+        phone,
+
+        account_number,
 
         marketing_eligible_bool AS marketing_eligible,
 
@@ -225,6 +242,9 @@ USING (
         customer_id,
         city,
         segment,
+        email,
+        phone,
+        account_number,
         marketing_eligible,
         card_status,
 
@@ -246,6 +266,9 @@ UPDATE SET
 
     city = S.city,
     segment = S.segment,
+    email = S.email,
+    phone = S.phone,
+    account_number = S.account_number,
     marketing_eligible = S.marketing_eligible,
     card_status = S.card_status,
     batch_id = S.batch_id,
@@ -257,6 +280,9 @@ INSERT
     customer_id,
     city,
     segment,
+    email,
+    phone,
+    account_number,
     marketing_eligible,
     card_status,
     batch_id,
@@ -267,6 +293,9 @@ VALUES
     S.customer_id,
     S.city,
     S.segment,
+    S.email,
+    S.phone,
+    S.account_number,
     S.marketing_eligible,
     S.card_status,
     S.batch_id,

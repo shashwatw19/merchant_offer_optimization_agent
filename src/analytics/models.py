@@ -67,6 +67,10 @@ class AnalystChatRequest(BaseModel):
     include_sql: bool = True
     max_rows: Optional[int] = Field(default=100, ge=1, le=500)
     history: List[ChatMessage] = Field(default_factory=list, description="Recent conversation messages for context")
+    report_context: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Optional active investigation report context from the UI",
+    )
 
 
 class AnalystChatResponse(BaseModel):

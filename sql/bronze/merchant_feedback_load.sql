@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS `prj-imp-act-campaign.offers_bronze.merchant_feedback
     ingestion_ts STRING,
     PRIMARY KEY (feedback_id) NOT ENFORCED,
     CONSTRAINT fk_bronze_merchant_feedback_merchant FOREIGN KEY (merchant_id) REFERENCES `prj-imp-act-campaign.offers_bronze.merchants_raw`(merchant_id) NOT ENFORCED
+)
+OPTIONS (
+    description = 'Bronze raw merchant feedback and incident records ingested from GCS CSVs'
 );
 
 INSERT INTO `prj-imp-act-campaign.offers_bronze.merchant_feedback_raw`

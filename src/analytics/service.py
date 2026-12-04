@@ -43,6 +43,8 @@ class AnalystChatService:
         configured_model = getattr(getattr(self.config, "agent", None), "model", "gemini-2.5-flash")
         self.model_name = os.environ.get("GEMINI_MODEL", model_name or configured_model)
         self.genai_client = genai_client if genai_client is not None else self._init_genai_client()
+        self._schema_cache_name: Optional[str] = None
+        self._schema_cache_attempted: bool = False
 
     def _init_genai_client(self) -> Optional[Any]:
         api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
@@ -83,7 +85,12 @@ class AnalystChatService:
                 if msg.content and msg.content.strip()
             )
 
-        intent_info = self._detect_intent(question, conversation_context=conversation_context)
+        report_context_text = self._format_report_context(request.report_context)
+        intent_info = self._detect_intent(
+            question,
+            conversation_context=conversation_context,
+            report_context_text=report_context_text,
+        )
         intent = str(intent_info.get("intent", "DATABASE_QUERY")).upper()
 
         if intent == "CLARIFICATION" or intent_info.get("is_ambiguous"):
@@ -109,19 +116,39 @@ class AnalystChatService:
             )
 
         if intent == "DIRECT_ANSWER":
-            direct_answer = intent_info.get("direct_response") or self._generate_direct_response(question)
+            direct_answer = intent_info.get("direct_response")
+            if not direct_answer and report_context_text:
+                direct_answer = self._answer_from_report_context(
+                    question,
+                    report_context_text,
+                    conversation_context=conversation_context,
+                    raw_report=request.report_context,
+                )
+            if not direct_answer:
+                direct_answer = self._generate_direct_response(question)
+            highlight = (
+                "Answered from the active investigation report context."
+                if report_context_text and not any(
+                    word in question.lower() for word in ("hello", "hi", "hey", "help", "what can you do")
+                )
+                else "No database query was needed."
+            )
             return AnalystChatResponse(
                 status="DIRECT_RESPONSE",
                 intent="DIRECT_ANSWER",
                 user_question=question,
                 business_summary=str(direct_answer),
-                result_highlights=["No database query was needed."],
+                result_highlights=[highlight],
                 execution_time_ms=self._elapsed_ms(start),
             )
 
-        combined_text = f"{conversation_context}\n{question}" if conversation_context else question
-        schema_context = self.catalog.get_schema_prompt_context(combined_text)
-        generated_sql = self._generate_sql(question, schema_context, conversation_context=conversation_context)
+        schema_context = self.catalog.get_full_schema_context()
+        generated_sql = self._generate_sql(
+            question,
+            schema_context,
+            conversation_context=conversation_context,
+            report_context_text=report_context_text,
+        )
         try:
             rows, validation, metric = self.bq_client.execute_readonly_query(
                 sql=generated_sql,
@@ -189,7 +216,24 @@ class AnalystChatService:
             error_message=sanitize_pii(error),
         )
 
-    def _detect_intent(self, question: str, conversation_context: str = "") -> Dict[str, Any]:
+    @staticmethod
+    def _format_report_context(report_context: Optional[Dict[str, Any]]) -> str:
+        if not report_context or not isinstance(report_context, dict):
+            return ""
+        try:
+            serialized = json.dumps(report_context, indent=2, default=str)
+        except (TypeError, ValueError):
+            serialized = str(report_context)
+        if len(serialized) > 8000:
+            serialized = serialized[:8000] + "\n... [truncated]"
+        return serialized
+
+    def _detect_intent(
+        self,
+        question: str,
+        conversation_context: str = "",
+        report_context_text: str = "",
+    ) -> Dict[str, Any]:
         lowered = question.lower().strip()
         greeting = bool(re.match(r"^(?:hello|hi|hey)\b", lowered))
         capability_question = any(
@@ -210,6 +254,37 @@ class AnalystChatService:
         )
         if (greeting or capability_question) and not any(
             term in lowered for term in data_terms
+        ):
+            return {"intent": "DIRECT_ANSWER"}
+
+        report_terms = (
+            "this report",
+            "the report",
+            "report summary",
+            "finding",
+            "findings",
+            "hypothes",
+            "proposal",
+            "recommendation",
+            "why did this alert",
+            "explain this alert",
+            "what does this report",
+        )
+        live_query_terms = (
+            "transaction",
+            "transactions",
+            "list ",
+            "show ",
+            "top ",
+            "count ",
+            "how many",
+            "compare",
+            "trend",
+            "bigquery",
+            "table",
+        )
+        if report_context_text and any(term in lowered for term in report_terms) and not any(
+            term in lowered for term in live_query_terms
         ):
             return {"intent": "DIRECT_ANSWER"}
 
@@ -240,12 +315,13 @@ class AnalystChatService:
 
         if self.genai_client is not None:
             try:
-                classify_contents = f"Classify this analyst question:\n{question}"
+                parts: List[str] = []
+                if report_context_text:
+                    parts.append(f"Active Investigation Report Context:\n{report_context_text}")
                 if conversation_context:
-                    classify_contents = (
-                        f"Recent conversation context:\n{conversation_context}\n\n"
-                        f"Classify this analyst question:\n{question}"
-                    )
+                    parts.append(f"Recent conversation context:\n{conversation_context}")
+                parts.append(f"Classify this analyst question:\n{question}")
+                classify_contents = "\n\n".join(parts)
                 response = self.genai_client.models.generate_content(
                     model=self.model_name,
                     contents=classify_contents,
@@ -278,26 +354,111 @@ class AnalystChatService:
         except json.JSONDecodeError:
             return None
 
-    def _generate_sql(self, question: str, schema_context: str, conversation_context: str = "") -> str:
-        if self.genai_client is not None:
+    def _get_or_create_schema_cache(self, schema_context: str) -> Optional[str]:
+        if self._schema_cache_attempted:
+            return self._schema_cache_name
+        self._schema_cache_attempted = True
+        if self.genai_client is None or not hasattr(self.genai_client, "caches"):
+            return None
+        try:
+            cache = self.genai_client.caches.create(
+                model=self.model_name,
+                config=types.CreateCachedContentConfig(
+                    system_instruction=SQL_GENERATION_SYSTEM_PROMPT,
+                    contents=[
+                        types.Content(
+                            role="user",
+                            parts=[
+                                types.Part.from_text(
+                                    text=f"Database Schema & Relationship Context (YAML):\n{schema_context}"
+                                )
+                            ],
+                        )
+                    ],
+                    ttl="3600s",
+                ),
+            )
+            self._schema_cache_name = getattr(cache, "name", None)
+        except Exception as exc:
+            logger.debug("Gemini context caching unavailable, using contents context: %s", sanitize_pii(str(exc)))
+            self._schema_cache_name = None
+        return self._schema_cache_name
+
+    def _generate_with_schema_context(self, user_prompt: str, schema_context: str) -> str:
+        full_schema = self.catalog.get_full_schema_context()
+        cache_name = (
+            self._get_or_create_schema_cache(schema_context)
+            if schema_context == full_schema
+            else None
+        )
+        if cache_name:
             try:
-                contents = f"Business Question: {question}\n\nGoogleSQL Query:"
-                if conversation_context:
-                    contents = (
-                        f"Recent Conversation Context:\n{conversation_context}\n\n"
-                        f"Current Business Question: {question}\n\nGoogleSQL Query:"
-                    )
                 response = self.genai_client.models.generate_content(
                     model=self.model_name,
-                    contents=contents,
+                    contents=user_prompt,
                     config=types.GenerateContentConfig(
-                        system_instruction=SQL_GENERATION_SYSTEM_PROMPT.format(
-                            schema_context=schema_context
-                        ),
+                        cached_content=cache_name,
                         temperature=0.0,
                     ),
                 )
-                response_text = getattr(response, "text", "")
+                return getattr(response, "text", "") or ""
+            except Exception as exc:
+                logger.debug("Cached content call failed, falling back to contents context: %s", sanitize_pii(str(exc)))
+                self._schema_cache_name = None
+
+        contents = [
+            types.Content(
+                role="user",
+                parts=[
+                    types.Part.from_text(
+                        text=f"Database Schema & Relationship Context (YAML):\n{schema_context}"
+                    )
+                ],
+            ),
+            types.Content(
+                role="model",
+                parts=[
+                    types.Part.from_text(
+                        text=(
+                            "Understood. I will generate GoogleSQL using only the tables, "
+                            "columns, and join relationships in that schema context."
+                        )
+                    )
+                ],
+            ),
+            types.Content(
+                role="user",
+                parts=[types.Part.from_text(text=user_prompt)],
+            ),
+        ]
+        response = self.genai_client.models.generate_content(
+            model=self.model_name,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=SQL_GENERATION_SYSTEM_PROMPT,
+                temperature=0.0,
+            ),
+        )
+        return getattr(response, "text", "") or ""
+
+    def _generate_sql(
+        self,
+        question: str,
+        schema_context: str = "",
+        conversation_context: str = "",
+        report_context_text: str = "",
+    ) -> str:
+        effective_schema = schema_context or self.catalog.get_full_schema_context()
+        if self.genai_client is not None:
+            try:
+                prompt_parts: List[str] = []
+                if report_context_text:
+                    prompt_parts.append(f"Active Investigation Report Context:\n{report_context_text}")
+                if conversation_context:
+                    prompt_parts.append(f"Recent Conversation Context:\n{conversation_context}")
+                prompt_parts.append(f"Current Business Question: {question}\n\nGoogleSQL Query:")
+                user_prompt = "\n\n".join(prompt_parts)
+                response_text = self._generate_with_schema_context(user_prompt, effective_schema)
                 generated = self._extract_sql(response_text) if isinstance(response_text, str) else ""
                 if generated and re.match(r"^\s*(?:SELECT|WITH)\b", generated, re.IGNORECASE):
                     return generated
@@ -425,23 +586,15 @@ class AnalystChatService:
         if self.genai_client is None:
             return ""
         try:
-            context = self.catalog.get_schema_prompt_context(question)
-            response = self.genai_client.models.generate_content(
-                model=self.model_name,
-                contents=(
-                    f"Business Question: {question}\n"
-                    f"Failed SQL:\n{failed_sql}\n"
-                    f"BigQuery error: {error_message}\n"
-                    "Return only a corrected SQL query."
-                ),
-                config=types.GenerateContentConfig(
-                    system_instruction=SQL_GENERATION_SYSTEM_PROMPT.format(
-                        schema_context=context
-                    ),
-                    temperature=0.0,
-                ),
+            schema_context = self.catalog.get_full_schema_context()
+            user_prompt = (
+                f"Business Question: {question}\n"
+                f"Failed SQL:\n{failed_sql}\n"
+                f"BigQuery error: {error_message}\n"
+                "Return only a corrected SQL query."
             )
-            return self._extract_sql(response.text or "")
+            response_text = self._generate_with_schema_context(user_prompt, schema_context)
+            return self._extract_sql(response_text)
         except Exception as exc:
             logger.warning("SQL correction failed: %s", sanitize_pii(str(exc)))
             return ""
@@ -496,35 +649,96 @@ class AnalystChatService:
     def _heuristic_synthesis(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         first = rows[0]
         count = len(rows)
-        highlights = [f"Records returned: {count}."]
+        highlights: List[str] = []
         if "alert_id" in first:
-            summary = f"Found {count} campaign alert(s) matching the requested criteria."
+            summary = f"Found {count} campaign alert(s); the latest is {first.get('alert_id')} on campaign {first.get('campaign_id', 'N/A')}."
             if first.get("rule_id"):
-                highlights.append(f"Latest listed alert rule: {first['rule_id']}.")
+                highlights.append(f"Rule: {first['rule_id']} ({first.get('metric_name', 'metric')}: {first.get('metric_value')} vs threshold {first.get('threshold_value')}).")
             if first.get("status"):
                 highlights.append(f"Status: {first['status']}.")
         elif "redemption_rate_pct" in first:
             campaign_id = first.get("campaign_id", "Campaign")
-            summary = f"Retrieved campaign performance for {count} matching record(s), including redemption rate and cashback."
-            if first.get("redemption_rate_pct") is not None:
+            rate = first.get("redemption_rate_pct")
+            cashback = first.get("cashback_amt_awarded")
+            summary = (
+                f"Campaign {campaign_id} achieved a {rate}% redemption rate"
+                + (f" with ₹{cashback} cashback awarded" if cashback is not None else "")
+                + f" ({count} record(s) returned)."
+            )
+            if first.get("redeeming_customer_count") is not None and first.get("delivered_customer_count") is not None:
                 highlights.append(
-                    f"{campaign_id} redemption rate: {first['redemption_rate_pct']}%."
+                    f"Redemptions: {first['redeeming_customer_count']} of {first['delivered_customer_count']} delivered customers."
                 )
+            if first.get("posted_txn_amount") is not None:
+                highlights.append(f"Posted transaction amount: ₹{first['posted_txn_amount']}.")
         elif "posted_amount_total" in first:
-            summary = f"Retrieved spend profiles for {count} merchant record(s)."
-            if first.get("merchant_name"):
-                highlights.append(f"Merchant: {first['merchant_name']}.")
-            if first.get("posted_amount_total") is not None:
-                highlights.append(f"Posted amount: {first['posted_amount_total']}.")
+            name = first.get("merchant_name") or first.get("merchant_id", "Merchant")
+            summary = (
+                f"{name} recorded ₹{first.get('posted_amount_total')} in total spend across "
+                f"{first.get('posted_txn_count', 'N/A')} transaction(s) ({count} record(s) returned)."
+            )
+            if first.get("avg_txn_amount") is not None:
+                highlights.append(f"Average ticket size: ₹{first['avg_txn_amount']}.")
+            if first.get("merchant_city") or first.get("merchant_category"):
+                highlights.append(
+                    f"Segment: {first.get('merchant_category', 'N/A')} in {first.get('merchant_city', 'N/A')}."
+                )
         else:
-            summary = f"Query returned {count} record(s) matching the requested criteria."
-            identifiers = [
+            summary = f"Retrieved {count} matching record(s) for your request."
+            highlights.extend(
                 f"{key}: {first[key]}"
-                for key in ("campaign_id", "merchant_id", "customer_id")
+                for key in ("campaign_id", "merchant_id", "customer_id", "status", "rating")
                 if first.get(key) is not None
-            ]
-            highlights.extend(identifiers[:2])
-        return {"business_summary": summary, "result_highlights": highlights}
+            )
+        if not highlights:
+            highlights.append(f"Records returned: {count}.")
+        return {"business_summary": summary, "result_highlights": highlights[:4]}
+
+    def _answer_from_report_context(
+        self,
+        question: str,
+        report_context_text: str,
+        conversation_context: str = "",
+        raw_report: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        if self.genai_client is not None:
+            try:
+                prompt_parts = [f"Active Investigation Report Context:\n{report_context_text}"]
+                if conversation_context:
+                    prompt_parts.append(f"Recent Conversation Context:\n{conversation_context}")
+                prompt_parts.append(f"User Question: {question}")
+                response = self.genai_client.models.generate_content(
+                    model=self.model_name,
+                    contents="\n\n".join(prompt_parts),
+                    config=types.GenerateContentConfig(
+                        system_instruction=(
+                            "You are the Offer Analyst for the Merchant Offer Optimization Agent. "
+                            "Answer the user's question clearly and insightfully using only the supplied Active "
+                            "Investigation Report Context. Include specific metrics, rule names, findings, and "
+                            "recommended actions when relevant. Do not invent facts or claim a database query was run."
+                        ),
+                        temperature=0.1,
+                    ),
+                )
+                text = (getattr(response, "text", "") or "").strip()
+                if text:
+                    return text
+            except Exception as exc:
+                logger.info("Report context answer fallback: %s", sanitize_pii(str(exc)))
+        if raw_report:
+            alert_id = raw_report.get("alert_id", "unknown")
+            campaign_id = raw_report.get("campaign_id", "unknown")
+            rule_id = raw_report.get("rule_id", "N/A")
+            summary = raw_report.get("summary") or "No summary available in the report."
+            parts = [f"Report {alert_id} (Campaign {campaign_id}, Rule {rule_id}): {summary}"]
+            findings = raw_report.get("findings") or []
+            if isinstance(findings, list) and findings:
+                parts.append(f"Key finding: {findings[0]}")
+            proposal = raw_report.get("proposal")
+            if isinstance(proposal, dict) and proposal.get("type"):
+                parts.append(f"Recommended action: {proposal['type']}")
+            return " ".join(parts)
+        return self._generate_direct_response(question)
 
     @staticmethod
     def _generate_direct_response(question: str) -> str:

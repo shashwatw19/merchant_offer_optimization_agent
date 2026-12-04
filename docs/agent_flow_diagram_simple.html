@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agent Flow Diagram — Function Names</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      background: #f8fafc;
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 22px 22px;
+      color: #0f172a;
+      padding: 28px 20px 56px;
+      line-height: 1.45;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+    }
+
+    /* Header */
+    .header {
+      text-align: center;
+      margin-bottom: 28px;
+      padding: 22px 24px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, #ffffff, #eff6ff);
+      border: 1px solid #bfdbfe;
+      box-shadow: 0 8px 24px rgba(37, 99, 235, 0.08);
+    }
+
+    .header h1 {
+      font-size: clamp(1.4rem, 2.5vw, 2rem);
+      font-weight: 800;
+      color: #0f172a;
+      margin-bottom: 6px;
+    }
+
+    .header p {
+      font-size: 0.92rem;
+      color: #475569;
+    }
+
+    /* Flow Wrapper */
+    .flow {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0;
+    }
+
+    /* Stage Box */
+    .stage {
+      width: 100%;
+      border-radius: 18px;
+      padding: 18px 22px;
+      background: #ffffff;
+      border: 2px solid;
+      box-shadow: 0 8px 22px rgba(15, 23, 42, 0.06);
+    }
+
+    .stage-blue   { border-color: #3b82f6; background: linear-gradient(180deg, #eff6ff 0%, #ffffff 45%); }
+    .stage-indigo { border-color: #6366f1; background: linear-gradient(180deg, #eef2ff 0%, #ffffff 45%); }
+    .stage-purple { border-color: #9333ea; background: linear-gradient(180deg, #faf5ff 0%, #ffffff 45%); }
+    .stage-teal   { border-color: #0d9488; background: linear-gradient(180deg, #f0fdfa 0%, #ffffff 45%); }
+    .stage-green  { border-color: #16a34a; background: linear-gradient(180deg, #f0fdf4 0%, #ffffff 45%); }
+
+    .stage-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .stage-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: #0f172a;
+    }
+
+    .step-badge {
+      font-size: 0.72rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 4px 10px;
+      border-radius: 999px;
+      color: #ffffff;
+    }
+
+    .b-blue   { background: #2563eb; }
+    .b-indigo { background: #4f46e5; }
+    .b-purple { background: #9333ea; }
+    .b-teal   { background: #0d9488; }
+    .b-green  { background: #16a34a; }
+
+    .file-tag {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.76rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.06);
+      color: #334155;
+    }
+
+    /* Horizontal Function Chain inside a Stage */
+    .fn-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .fn-box {
+      flex: 1;
+      min-width: 190px;
+      padding: 11px 14px;
+      border-radius: 12px;
+      background: #ffffff;
+      border: 1.5px solid rgba(15, 23, 42, 0.12);
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+    }
+
+    .fn-name {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: #0f172a;
+      word-break: break-word;
+    }
+
+    .fn-desc {
+      font-size: 0.76rem;
+      color: #475569;
+      margin-top: 3px;
+    }
+
+    .arrow-right {
+      font-size: 1.2rem;
+      font-weight: 800;
+      color: #64748b;
+      flex-shrink: 0;
+    }
+
+    /* Down Arrow Between Stages */
+    .down-arrow {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 6px 0;
+      color: #64748b;
+      font-weight: 800;
+    }
+
+    .down-arrow .line {
+      width: 3px;
+      height: 18px;
+      background: #94a3b8;
+      border-radius: 2px;
+    }
+
+    .down-arrow .head {
+      font-size: 14px;
+      line-height: 1;
+      margin-top: -2px;
+    }
+
+    /* Tools Grid Section */
+    .tools-stage {
+      width: 100%;
+      border-radius: 18px;
+      padding: 18px 22px;
+      background: #ffffff;
+      border: 2px dashed #0284c7;
+      box-shadow: 0 8px 22px rgba(2, 132, 199, 0.07);
+    }
+
+    .tools-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    .tool-card {
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1.5px solid;
+    }
+
+    .t-cyan   { background: #ecfeff; border-color: #06b6d4; }
+    .t-amber  { background: #fffbeb; border-color: #f59e0b; }
+    .t-pink   { background: #fdf2f8; border-color: #ec4899; }
+    .t-green  { background: #ecfdf5; border-color: #10b981; }
+
+    .tool-cat {
+      font-size: 0.68rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 4px;
+    }
+
+    .c-cyan  { color: #0e7490; }
+    .c-amber { color: #b45309; }
+    .c-pink  { color: #be185d; }
+    .c-green { color: #047857; }
+
+    /* Rule Summary Cards */
+    .rules-box {
+      margin-top: 28px;
+      padding: 20px 22px;
+      border-radius: 18px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      box-shadow: 0 8px 22px rgba(15, 23, 42, 0.05);
+    }
+
+    .rules-box h2 {
+      font-size: 1.05rem;
+      font-weight: 800;
+      margin-bottom: 14px;
+      color: #0f172a;
+    }
+
+    .rules-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 14px;
+    }
+
+    .rule-card {
+      padding: 14px 16px;
+      border-radius: 14px;
+      border-left: 5px solid;
+      background: #f8fafc;
+    }
+
+    .r1 { border-color: #ef4444; background: #fef2f2; }
+    .r2 { border-color: #f59e0b; background: #fffbeb; }
+    .r3 { border-color: #3b82f6; background: #eff6ff; }
+
+    .rule-card h3 {
+      font-size: 0.92rem;
+      font-weight: 800;
+      margin-bottom: 6px;
+    }
+
+    .rule-chain {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.76rem;
+      color: #1e293b;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <h1>Merchant Offer Optimization Agent — Flow Diagram</h1>
+      <p>Colourful code-level flow showing every Python function and tool from alert pickup to final resolution.</p>
+    </header>
+
+    <div class="flow">
+      <!-- 1. Entry Pipeline -->
+      <section class="stage stage-blue">
+        <div class="stage-header">
+          <div class="stage-title">
+            <span class="step-badge b-blue">Step 1</span>
+            Alert Pickup &amp; Batch Start
+          </div>
+          <span class="file-tag">src/agents/run_alert_pipeline.py</span>
+        </div>
+        <div class="fn-row">
+          <div class="fn-box">
+            <div class="fn-name">main()</div>
+            <div class="fn-desc">Reads CLI args &amp; ensures BigQuery tables exist</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">fetch_pending_alerts()</div>
+            <div class="fn-desc">Fetches OPEN alerts from BigQuery</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">update_alert_status("PROCESSING")</div>
+            <div class="fn-desc">Marks alert as PROCESSING</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">process_alert_batch()</div>
+            <div class="fn-desc">Calls process_alert_async(alert)</div>
+          </div>
+        </div>
+      </section>
+
+      <div class="down-arrow">
+        <div class="line"></div>
+        <div class="head">&#9660;</div>
+      </div>
+
+      <!-- 2. Agent Setup -->
+      <section class="stage stage-indigo">
+        <div class="stage-header">
+          <div class="stage-title">
+            <span class="step-badge b-indigo">Step 2</span>
+            Agent Runner &amp; Prompt Setup
+          </div>
+          <span class="file-tag">src/agents/agent.py</span>
+        </div>
+        <div class="fn-row">
+          <div class="fn-box">
+            <div class="fn-name">process_alert_async(alert)</div>
+            <div class="fn-desc">Main async entry for 1 alert</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">get_runner_for_rule(rule_id)</div>
+            <div class="fn-desc">Picks R1 / R2 / R3 InMemoryRunner</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">get_or_create_session()</div>
+            <div class="fn-desc">Creates isolated ADK session</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">format_investigation_prompt(alert)</div>
+            <div class="fn-desc">Builds prompt text for LLM</div>
+          </div>
+        </div>
+      </section>
+
+      <div class="down-arrow">
+        <div class="line"></div>
+        <div class="head">&#9660;</div>
+      </div>
+
+      <!-- 3. ADK Loop -->
+      <section class="stage stage-purple">
+        <div class="stage-header">
+          <div class="stage-title">
+            <span class="step-badge b-purple">Step 3</span>
+            ADK Agent &amp; Callback Loop
+          </div>
+          <span class="file-tag">target_runner.run_async() + src/agents/metrics.py</span>
+        </div>
+        <div class="fn-row">
+          <div class="fn-box">
+            <div class="fn-name">before_model()</div>
+            <div class="fn-desc">Runs before Gemini generates response</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">part.function_call</div>
+            <div class="fn-desc">LLM chooses which tool to call</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">before_tool()</div>
+            <div class="fn-desc">Logs &amp; times the tool call</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">after_tool() / after_model()</div>
+            <div class="fn-desc">Captures tool result &amp; tokens</div>
+          </div>
+        </div>
+      </section>
+
+      <div class="down-arrow">
+        <div class="line"></div>
+        <div class="head">&#9660;</div>
+      </div>
+
+      <!-- 4. Tools Called -->
+      <section class="tools-stage">
+        <div class="stage-header">
+          <div class="stage-title">
+            <span class="step-badge" style="background: #0284c7;">Step 4</span>
+            Tools Called by LlmAgent (<code>ALL_TOOLS</code>)
+          </div>
+          <span class="file-tag">src/agents/tools/bigquery_tools.py &amp; policy_tools.py</span>
+        </div>
+
+        <div class="tools-grid">
+          <div class="tool-card t-cyan">
+            <div class="tool-cat c-cyan">Campaign &amp; Delivery (BigQuery)</div>
+            <div class="fn-name">get_campaign_terms(campaign_id)</div>
+            <div class="fn-desc">Gets min_spend, cashback %, merchant_id</div>
+          </div>
+
+          <div class="tool-card t-cyan">
+            <div class="tool-cat c-cyan">Campaign &amp; Delivery (BigQuery)</div>
+            <div class="fn-name">get_campaign_performance(campaign_id)</div>
+            <div class="fn-desc">Gets targeted, delivered &amp; redeemed counts</div>
+          </div>
+
+          <div class="tool-card t-cyan">
+            <div class="tool-cat c-cyan">Campaign &amp; Delivery (BigQuery)</div>
+            <div class="fn-name">get_delivery_metrics(campaign_id)</div>
+            <div class="fn-desc">Checks push delivery % &amp; city match</div>
+          </div>
+
+          <div class="tool-card t-amber">
+            <div class="tool-cat c-amber">Spend &amp; Benchmarks (BigQuery)</div>
+            <div class="fn-name">get_spend_distribution(merchant_id)</div>
+            <div class="fn-desc">Gets p25, median (p50), p75 spend</div>
+          </div>
+
+          <div class="tool-card t-amber">
+            <div class="tool-cat c-amber">Spend &amp; Benchmarks (BigQuery)</div>
+            <div class="fn-name">get_comparable_campaigns(campaign_id)</div>
+            <div class="fn-desc">Compares peer campaigns in same category</div>
+          </div>
+
+          <div class="tool-card t-pink">
+            <div class="tool-cat c-pink">Reviews &amp; Feedback (BigQuery)</div>
+            <div class="fn-name">get_customer_reviews(merchant_id)</div>
+            <div class="fn-desc">Reads customer ratings &amp; complaints</div>
+          </div>
+
+          <div class="tool-card t-pink">
+            <div class="tool-cat c-pink">Reviews &amp; Feedback (BigQuery)</div>
+            <div class="fn-name">get_merchant_feedback(merchant_id)</div>
+            <div class="fn-desc">Reads store closure &amp; POS issue logs</div>
+          </div>
+
+          <div class="tool-card t-green">
+            <div class="tool-cat c-green">Policy &amp; Simulation</div>
+            <div class="fn-name">validate_proposal(action_type, params)</div>
+            <div class="fn-desc">Checks if change is allowed by policy</div>
+          </div>
+
+          <div class="tool-card t-green">
+            <div class="tool-cat c-green">Policy &amp; Simulation</div>
+            <div class="fn-name">simulate_campaign_change(campaign_id, min_spend)</div>
+            <div class="fn-desc">Replays past transactions with new min_spend</div>
+          </div>
+        </div>
+      </section>
+
+      <div class="down-arrow">
+        <div class="line"></div>
+        <div class="head">&#9660;</div>
+      </div>
+
+      <!-- 5. Validation -->
+      <section class="stage stage-teal">
+        <div class="stage-header">
+          <div class="stage-title">
+            <span class="step-badge b-teal">Step 5</span>
+            Parse Report &amp; Safety Checks
+          </div>
+          <span class="file-tag">src/agents/agent.py + src/agents/validation/</span>
+        </div>
+        <div class="fn-row">
+          <div class="fn-box">
+            <div class="fn-name">extract_json_report(final_text)</div>
+            <div class="fn-desc">Extracts JSON report from LLM text</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">_enrich_dossier_from_traces()</div>
+            <div class="fn-desc">Fills missing fields from tool traces</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">enforce_safety_override()</div>
+            <div class="fn-desc">Applies safety rules to recommendations</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">CitationVerifier().verify()</div>
+            <div class="fn-desc">Verifies numbers match tool outputs</div>
+          </div>
+        </div>
+      </section>
+
+      <div class="down-arrow">
+        <div class="line"></div>
+        <div class="head">&#9660;</div>
+      </div>
+
+      <!-- 6. Save & Finish -->
+      <section class="stage stage-green">
+        <div class="stage-header">
+          <div class="stage-title">
+            <span class="step-badge b-green">Step 6</span>
+            Save Results &amp; Close Alert
+          </div>
+          <span class="file-tag">agent.py + run_alert_pipeline.py</span>
+        </div>
+        <div class="fn-row">
+          <div class="fn-box">
+            <div class="fn-name">persist_agent_run()</div>
+            <div class="fn-desc">Saves run record &amp; metrics to BigQuery</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">tracer.write_trace()</div>
+            <div class="fn-desc">Writes local JSONL trace log</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">convert_json_report_to_markdown()</div>
+            <div class="fn-desc">Creates Markdown report (if output_dir set)</div>
+          </div>
+          <span class="arrow-right">&rarr;</span>
+          <div class="fn-box">
+            <div class="fn-name">update_alert_status("RESOLVED")</div>
+            <div class="fn-desc">Marks alert RESOLVED in BigQuery</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Rule-Wise Tool Call Order -->
+    <section class="rules-box">
+      <h2>Which Rule Calls Which Tools (Order in Playbooks)</h2>
+      <div class="rules-grid">
+        <div class="rule-card r1">
+          <h3>Rule R1 (Low Redemption) — <code>r1_threshold.py</code></h3>
+          <div class="rule-chain">
+            1. get_campaign_terms()<br>
+            2. get_campaign_performance()<br>
+            3. get_spend_distribution()<br>
+            4. get_comparable_campaigns() &rarr; validate_proposal() &rarr; simulate_campaign_change()<br>
+            &nbsp;&nbsp;&nbsp;OR get_delivery_metrics()<br>
+            &nbsp;&nbsp;&nbsp;OR get_customer_reviews() + get_merchant_feedback()
+          </div>
+        </div>
+
+        <div class="rule-card r2">
+          <h3>Rule R2 (Velocity Drop) — <code>r2_drop.py</code></h3>
+          <div class="rule-chain">
+            1. get_campaign_terms()<br>
+            2. get_campaign_performance()<br>
+            3. get_merchant_feedback() + get_customer_reviews()<br>
+            &nbsp;&nbsp;&nbsp;OR get_spend_distribution() &rarr; validate_proposal() &rarr; simulate_campaign_change()<br>
+            &nbsp;&nbsp;&nbsp;OR get_delivery_metrics()
+          </div>
+        </div>
+
+        <div class="rule-card r3">
+          <h3>Rule R3 (Acquisition) — <code>r3_acquisition.py</code></h3>
+          <div class="rule-chain">
+            1. get_campaign_terms()<br>
+            2. get_campaign_performance()<br>
+            3. get_delivery_metrics()<br>
+            &nbsp;&nbsp;&nbsp;OR get_spend_distribution() &rarr; validate_proposal() &rarr; simulate_campaign_change()<br>
+            &nbsp;&nbsp;&nbsp;OR get_customer_reviews() + get_merchant_feedback()
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

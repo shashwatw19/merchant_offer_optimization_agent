@@ -105,7 +105,7 @@ def update_alert_status(
     ]
 
     if not cols or "resolved_at" in cols:
-        set_clauses.append("resolved_at = @resolved_at")
+        set_clauses.append("resolved_at = CURRENT_DATETIME('Asia/Kolkata')")
         params.append(bigquery.ScalarQueryParameter("resolved_at", "STRING", now_ist))
 
     # Add summary column assignments
@@ -141,7 +141,7 @@ def update_alert_status(
             fallback_sql = f"""
                 UPDATE `{project}.{gold}.alerts`
                 SET status = @status,
-                    resolved_at = @resolved_at,
+                    resolved_at = CURRENT_DATETIME('Asia/Kolkata'),
                     investigation_summary = @summary
                 WHERE alert_id = @alert_id
             """

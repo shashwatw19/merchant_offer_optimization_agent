@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS
     txn_id STRING NOT NULL,
     customer_id STRING NOT NULL,
     merchant_id STRING NOT NULL,
+    card_number STRING,
+    account_number STRING,
 
     txn_ts DATETIME NOT NULL,
 
@@ -54,6 +56,8 @@ OPTIONS (
 );
 
 
+
+
 /* ==========================================================
    2. STAGE + CLEAN + VALIDATE
 ========================================================== */
@@ -69,6 +73,10 @@ WITH raw_data AS (
         TRIM(r.customer_id) AS customer_id,
 
         TRIM(r.merchant_id) AS merchant_id,
+
+        TRIM(r.card_number) AS card_number,
+
+        TRIM(r.account_number) AS account_number,
 
         r.batch_id AS batch_id,
 
@@ -237,6 +245,8 @@ USING (
         txn_id,
         customer_id,
         merchant_id,
+        card_number,
+        account_number,
 
         parsed_txn_ts AS txn_ts,
 
@@ -262,6 +272,8 @@ UPDATE SET
 
     customer_id = S.customer_id,
     merchant_id = S.merchant_id,
+    card_number = S.card_number,
+    account_number = S.account_number,
     txn_ts = S.txn_ts,
     amount = S.amount,
     txn_status = S.txn_status,
@@ -274,6 +286,8 @@ INSERT
     txn_id,
     customer_id,
     merchant_id,
+    card_number,
+    account_number,
     txn_ts,
     amount,
     txn_status,
@@ -285,6 +299,8 @@ VALUES
     S.txn_id,
     S.customer_id,
     S.merchant_id,
+    S.card_number,
+    S.account_number,
     S.txn_ts,
     S.amount,
     S.txn_status,

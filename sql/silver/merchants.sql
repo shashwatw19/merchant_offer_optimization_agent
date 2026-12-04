@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS
   city_id STRING NOT NULL,
   city_standard_name STRING NOT NULL,
   PRIMARY KEY (city_id) NOT ENFORCED
+)
+OPTIONS (
+  description = 'Silver reference master table of standardized city IDs and names'
 );
 
 
@@ -34,6 +37,9 @@ CREATE TABLE IF NOT EXISTS
   city_name STRING NOT NULL,
   PRIMARY KEY (city_id, city_name) NOT ENFORCED,
   CONSTRAINT fk_silver_city_mapping_city FOREIGN KEY (city_id) REFERENCES `prj-imp-act-campaign.offers_silver.city_master`(city_id) NOT ENFORCED
+)
+OPTIONS (
+  description = 'Silver reference mapping table from raw city variants to standardized city_id'
 );
 
 

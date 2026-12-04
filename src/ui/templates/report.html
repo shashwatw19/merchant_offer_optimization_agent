@@ -263,21 +263,6 @@
                 {% endif %}
               </td>
             </tr>
-
-            <!-- Campaign Action Type -->
-            <tr>
-              <td class="param-name">
-                <strong>Campaign Action / Workflow</strong>
-                <span class="param-hint">Operational decision proposed by optimization agent</span>
-              </td>
-              <td>Live Active Campaign</td>
-              <td class="proposed-val">
-                <span class="action-tag">{{ report.proposal.get('type') if report.proposal else "MONITOR" }}</span>
-              </td>
-              <td>
-                <span class="badge-proposed">Proposed Action</span>
-              </td>
-            </tr>
             <!-- Budget Allocation & Safety -->
             {% set actual_budget = (campaign_terms.get('budget') if campaign_terms and campaign_terms.get('budget') is not none else 40000.0)|float %}
             <tr>
@@ -401,11 +386,11 @@
               <p style="font-size: 13px; font-weight: 600; color: var(--ink); margin-bottom: 6px;">{{ act.expected_impact or act.action_type }}</p>
               <p style="font-size: 12px; color: var(--muted); margin-bottom: 8px;">{{ act.rationale }}</p>
               {% if act.parameter_changes %}
-                <div style="background: var(--bg); padding: 6px 10px; border-radius: 6px; font-family: var(--mono); font-size: 11.5px; color: #0369a1;">
+                <!-- <div style="background: var(--bg); padding: 6px 10px; border-radius: 6px; font-family: var(--mono); font-size: 11.5px; color: #0369a1;">
                   {% for k, v in act.parameter_changes.items() %}
                     <span>{{ k }}: <strong>{{ v }}</strong>{% if not loop.last %} · {% endif %}</span>
                   {% endfor %}
-                </div>
+                </div> -->
               {% endif %}
             </div>
           {% endfor %}
@@ -437,5 +422,24 @@
         }
       });
     });
+
+    // Expose active report context to the floating chatbot widget
+    window.activeReportContext = {{ {
+      "alert_id": report.alert_id,
+      "campaign_id": report.campaign_id,
+      "merchant_id": report.merchant_id,
+      "rule_id": rule_id or (alert.rule_id if alert else none) or report.get("rule_id"),
+      "rule_name": rule_name or (alert.rule_name if alert else none),
+      "rule_meaning": rule_meaning or (alert.rule_meaning if alert else none),
+      "status": report.status,
+      "generated_at": report.generated_at,
+      "summary": report.summary,
+      "findings": report.findings,
+      "hypotheses": report.hypotheses,
+      "proposal": report.proposal,
+      "recommendations": report.recommendations,
+      "campaign_terms": campaign_terms,
+      "metrics": metrics
+    } | tojson }};
   </script>
 {% endblock %}

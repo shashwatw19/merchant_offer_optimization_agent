@@ -1,8 +1,13 @@
 """Merchant Offer table catalog and question-aware schema context."""
 
+from pathlib import Path
 from typing import Dict, List, Optional, Set
 
 from analytics.models import ColumnMetadata, TableMetadata
+
+DEFAULT_SCHEMA_CONTEXT_PATH = (
+    Path(__file__).resolve().parents[2] / "config" / "schema_context.yaml"
+)
 
 
 def Col(name: str, data_type: str, description: str) -> ColumnMetadata:
@@ -317,8 +322,14 @@ BUILTIN_TABLE_CATALOG: Dict[str, TableMetadata] = {
 class MetadataCatalog:
     """Provides business synonym lookup and schema context for SQL generation."""
 
-    def __init__(self, custom_tables: Optional[Dict[str, TableMetadata]] = None):
+    def __init__(
+        self,
+        custom_tables: Optional[Dict[str, TableMetadata]] = None,
+        schema_context_path: Optional[Path] = None,
+    ):
         self.tables = custom_tables or BUILTIN_TABLE_CATALOG.copy()
+        self.schema_context_path = schema_context_path or DEFAULT_SCHEMA_CONTEXT_PATH
+        self._cached_schema_context: Optional[str] = None
         self._synonym_index: Dict[str, Set[str]] = {}
         for table_name, metadata in self.tables.items():
             for synonym in metadata.business_synonyms:
@@ -362,6 +373,16 @@ class MetadataCatalog:
                 lines.append("Common joins:")
                 lines.extend(f"- {join}" for join in table.common_joins)
         return "\n".join(lines)
+
+    def get_full_schema_context(self) -> str:
+        """Load the full YAML schema and relationship context from disk (cached in memory)."""
+        if self._cached_schema_context is not None:
+            return self._cached_schema_context
+        if self.schema_context_path.is_file():
+            self._cached_schema_context = self.schema_context_path.read_text(encoding="utf-8")
+            return self._cached_schema_context
+        self._cached_schema_context = self.get_schema_prompt_context()
+        return self._cached_schema_context
 
 
 _metadata_catalog: Optional[MetadataCatalog] = None

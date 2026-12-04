@@ -65,7 +65,7 @@ class SafeChatBotService:
         return result.sanitized_sql
 
     def generate_sql(self, question: str) -> str:
-        context = self.service.catalog.get_schema_prompt_context(question)
+        context = self.service.catalog.get_full_schema_context()
         return self.service._generate_sql(question, context)
 
     def synthesize_grounded_answer(
@@ -85,7 +85,12 @@ class SafeChatBotService:
     def correct_sql_with_error(self, question: str, failed_sql: str, error_message: str) -> str:
         return self.service._correct_sql_with_error(question, failed_sql, error_message)
 
-    def ask(self, question: str, history: Optional[List[Any]] = None) -> Dict[str, Any]:
+    def ask(
+        self,
+        question: str,
+        history: Optional[List[Any]] = None,
+        report_context: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         cleaned_question = question.strip() if isinstance(question, str) else ""
         if not cleaned_question:
             return {
@@ -106,7 +111,11 @@ class SafeChatBotService:
                     chat_history.append(item)
 
         response = self.service.process_question(
-            AnalystChatRequest(question=cleaned_question, history=chat_history)
+            AnalystChatRequest(
+                question=cleaned_question,
+                history=chat_history,
+                report_context=report_context,
+            )
         )
         return self._to_legacy_response(response)
 

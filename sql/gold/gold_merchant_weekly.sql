@@ -15,6 +15,9 @@ CREATE OR REPLACE TABLE `prj-imp-act-campaign.offers_gold.gold_merchant_spend_pr
     quality_flag STRING,
     PRIMARY KEY (merchant_id) NOT ENFORCED,
     CONSTRAINT fk_gold_merchant_spend_merchant FOREIGN KEY (merchant_id) REFERENCES `prj-imp-act-campaign.offers_silver.merchants`(merchant_id) NOT ENFORCED
+)
+OPTIONS (
+    description = 'Gold merchant spend profile mart with posted transaction counts, totals, averages, and median ticket size'
 );
 
 INSERT INTO `prj-imp-act-campaign.offers_gold.gold_merchant_spend_profile` (
