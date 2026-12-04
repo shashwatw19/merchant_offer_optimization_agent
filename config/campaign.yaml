@@ -43,6 +43,20 @@ policy:
   cashback_percent: 10.0
   cashback_cap: 200.0
   budget_ceiling: 40000.0
+  adaptive_proposals:
+    allowed_min_spends:
+      - 1000.0
+      - 1250.0
+      - 1500.0
+      - 1750.0
+      - 2000.0
+    cashback_percent: 10.0
+    cashback_cap: 200.0
+    maximum_budget: 40000.0
+    human_approval_required: true
+    forecast_allowed: false
+    campaign_update_allowed: false
+    replay_tool_required: false
 
 investigation:
   max_tool_calls: 9

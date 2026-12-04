@@ -75,3 +75,29 @@ def test_synthesis_reports_supported_unverified_and_missing_evidence():
     assert "Minimum-spend friction" in text
     assert "Geographic audience mismatch" in text
     assert report["limitations"]["root_cause_status"] == "NOT_ENOUGH_EVIDENCE"
+
+
+def test_llm_proposal_is_validated_against_allowlist():
+    investigator = AdaptiveAlertInvestigator(
+        bq_client=Mock(),
+        catalog=Mock(),
+        genai_client=None,
+    )
+
+    approved = investigator._validate_llm_proposal({
+        "type": "TEST",
+        "min_spend": 2000,
+        "cashback_pct": 10,
+        "cashback_cap": 200,
+    })
+    rejected = investigator._validate_llm_proposal({
+        "type": "TEST",
+        "min_spend": 2300,
+        "cashback_pct": 10,
+        "cashback_cap": 200,
+    })
+
+    assert approved["policy_status"] == "APPROVED"
+    assert approved["human_approval_required"] is True
+    assert approved["campaign_update_allowed"] is False
+    assert rejected["policy_status"] == "REJECTED"

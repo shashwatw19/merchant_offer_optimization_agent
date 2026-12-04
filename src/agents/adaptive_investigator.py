@@ -45,6 +45,59 @@ class AdaptiveAlertInvestigator:
         self.genai_client = genai_client
         self.max_iterations = max(1, min(max_iterations, 8))
 
+    def _proposal_policy(self) -> Dict[str, Any]:
+        """Return the centralized LLM proposal policy used by adaptive investigations."""
+        adaptive = getattr(getattr(self.config, "policy", None), "adaptive_proposals", None)
+        if not isinstance(adaptive, dict):
+            return {
+                "allowed_min_spends": list(getattr(getattr(self.config, "policy", None), "allowed_thresholds", []) or []),
+                "cashback_percent": getattr(getattr(self.config, "policy", None), "cashback_percent", 10.0),
+                "cashback_cap": getattr(getattr(self.config, "policy", None), "cashback_cap", 200.0),
+                "maximum_budget": getattr(getattr(self.config, "policy", None), "budget_ceiling", 40000.0),
+                "human_approval_required": True,
+                "forecast_allowed": False,
+                "campaign_update_allowed": False,
+                "replay_tool_required": False,
+            }
+        return dict(adaptive)
+
+    def _validate_llm_proposal(self, proposal: Any) -> Dict[str, Any]:
+        """Conservatively reject malformed proposals and values outside centralized policy."""
+        policy = self._proposal_policy()
+        result = dict(proposal) if isinstance(proposal, dict) else {}
+
+        try:
+            min_spend = float(result.get("min_spend"))
+        except (TypeError, ValueError):
+            min_spend = None
+
+        allowed = [float(value) for value in policy.get("allowed_min_spends", [])]
+        allowed_match = min_spend in allowed if min_spend is not None else False
+
+        try:
+            pct_match = float(result.get("cashback_pct")) == float(policy.get("cashback_percent", 10.0))
+        except (TypeError, ValueError):
+            pct_match = False
+        try:
+            cap_match = float(result.get("cashback_cap")) == float(policy.get("cashback_cap", 200.0))
+        except (TypeError, ValueError):
+            cap_match = False
+
+        if not allowed_match:
+            result["policy_status"] = "REJECTED"
+            result["policy_reason"] = f"min_spend is not in the allowlist: {allowed}"
+        elif not pct_match or not cap_match:
+            result["policy_status"] = "REJECTED"
+            result["policy_reason"] = "cashback_pct or cashback_cap conflicts with fixed campaign policy"
+        else:
+            result["policy_status"] = "APPROVED"
+            result["policy_reason"] = "All proposed values are within centralized policy"
+
+        result["human_approval_required"] = True
+        result["campaign_update_allowed"] = False
+        result["forecast_allowed"] = False
+        return result
+
     def extract_alert_id(self, question: str) -> Optional[str]:
         """Extract an Alert ID only when the question clearly requests investigation."""
         lowered = question.lower()
@@ -138,6 +191,8 @@ class AdaptiveAlertInvestigator:
         queries: List[Dict[str, Any]] = []
         investigation_path: List[str] = []
         hypotheses: List[Dict[str, Any]] = []
+        investigation_trace: List[Dict[str, Any]] = []
+        final_decision: Dict[str, Any] = {}
 
         for iteration in range(1, self.max_iterations + 1):
             if self.genai_client is None:
@@ -158,9 +213,20 @@ class AdaptiveAlertInvestigator:
             action = str(decision.get("decision", "STOP")).upper()
             if action == "STOP":
                 hypotheses = decision.get("hypotheses") or hypotheses
-                investigation_path.append(
-                    str(decision.get("reason") or "Investigation stopped after sufficient evidence review.")
-                )
+                stop_reason = str(decision.get("reason") or decision.get("decision_reason") or "Investigation stopped after evidence review.")
+                investigation_path.append(stop_reason)
+                final_decision = decision
+                investigation_trace.append({
+                    "iteration": iteration,
+                    "decision": "STOP",
+                    "purpose": decision.get("purpose") or "Conclude investigation",
+                    "hypothesis_before": decision.get("hypothesis_before"),
+                    "decision_reason": decision.get("decision_reason") or stop_reason,
+                    "hypotheses": decision.get("hypotheses") or hypotheses,
+                    "evidence_missing": decision.get("evidence_missing") or [],
+                    "sql": None,
+                    "rows_returned": 0,
+                })
                 break
 
             purpose = str(decision.get("purpose") or "Investigate alert evidence")
@@ -177,11 +243,23 @@ class AdaptiveAlertInvestigator:
                     request_limit=min(int(decision.get("row_limit") or 100), 200),
                 )
             except Exception as exc:
-                investigation_path.append(f"{purpose}: blocked or failed ({sanitize_pii(str(exc))})")
+                safe_error = sanitize_pii(str(exc))
+                investigation_path.append(f"{purpose}: blocked or failed ({safe_error})")
+                investigation_trace.append({
+                    "iteration": iteration,
+                    "decision": "QUERY_FAILED",
+                    "purpose": purpose,
+                    "hypothesis_before": decision.get("hypothesis_before"),
+                    "decision_reason": decision.get("decision_reason"),
+                    "sql": sql,
+                    "rows_returned": 0,
+                    "status": "FAILED",
+                    "error": safe_error,
+                })
                 accumulated_evidence.append({
                     "source": "query_failure",
                     "record_id": alert_id,
-                    "fact": f"Query could not be used: {sanitize_pii(str(exc))}",
+                    "fact": f"Query could not be used: {safe_error}",
                     "purpose": purpose,
                     "status": "UNAVAILABLE",
                 })
@@ -213,6 +291,29 @@ class AdaptiveAlertInvestigator:
                     item.setdefault("status", "UNVERIFIED")
                     hypotheses.append(item)
 
+            investigation_trace.append({
+                "iteration": iteration,
+                "decision": "QUERY_EXECUTED",
+                "purpose": purpose,
+                "hypothesis_before": decision.get("hypothesis_before"),
+                "decision_reason": decision.get("decision_reason") or purpose,
+                "sql": validation.sanitized_sql,
+                "tables_accessed": validation.tables_accessed,
+                "row_limit": decision.get("row_limit"),
+                "rows_returned": len(rows),
+                "hypotheses_after": decision.get("hypotheses") or [],
+                "status": "SUCCESS",
+            })
+
+        recommendations = [
+            item for item in (final_decision.get("recommendations") or [])
+            if isinstance(item, dict)
+        ]
+        proposal = self._validate_llm_proposal(final_decision.get("proposal") or {
+            "type": "INVESTIGATE",
+            "rationale": "Adaptive evidence review completed; human review is required.",
+        })
+
         report = self._synthesize_report(
             alert=alert,
             evidence=accumulated_evidence,
@@ -232,6 +333,20 @@ class AdaptiveAlertInvestigator:
             for table in query.get("tables_accessed", [])
         })
         report["success"] = True
+        report["investigation_trace"] = investigation_trace
+        report["final_decision"] = final_decision
+
+        unique_hypotheses: Dict[str, Dict[str, Any]] = {}
+        for hypothesis in report.get("hypotheses") or []:
+            text = str(hypothesis.get("text") or "").strip()
+            normalized = " ".join(text.lower().split())
+            if text and normalized not in unique_hypotheses:
+                unique_hypotheses[normalized] = hypothesis
+
+        report["hypotheses"] = list(unique_hypotheses.values())
+        report["recommendations"] = recommendations
+        report["proposal"] = proposal
+        report["alert_id"] = alert_id
         return report
 
     def _ask_llm_for_next_step(
@@ -244,6 +359,7 @@ class AdaptiveAlertInvestigator:
         iteration: int,
     ) -> Dict[str, Any]:
         evidence_text = json.dumps(evidence[-30:], default=str, ensure_ascii=False)
+        policy_text = json.dumps(self._proposal_policy(), default=str, ensure_ascii=False)
         prompt = f"""
 You are conducting an adaptive, evidence-led investigation for one merchant offer alert.
 Use only the supplied schema context and choose the next useful fact to establish.
@@ -259,16 +375,38 @@ CURRENT HYPOTHESIS STATES:
 {json.dumps(hypotheses[-20:], ensure_ascii=False)}
 ACCUMULATED EVIDENCE:
 {evidence_text}
+PROPOSAL POLICY:
+{policy_text}
 
 Return only a JSON object:
 {{
   "decision": "QUERY | STOP",
   "purpose": "Shortest description of why this query is needed",
+  "hypothesis_before": "The hypothesis or evidence gap being tested",
+  "decision_reason": "Concise reason for choosing this query or stopping",
   "sql": "A single GoogleSQL SELECT or WITH statement, or null",
   "row_limit": 100,
   "hypotheses": [
     {{"text": "Hypothesis", "status": "UNVERIFIED | SUPPORTED | REFUTED", "rationale": "Reason"}}
   ],
+  "evidence_missing": ["Evidence categories not yet investigated"],
+  "recommendations": [
+    {{
+      "action_type": "ADJUST_THRESHOLD | TARGETING_OVERHAUL | MERCHANT_ESCALATION | MONITOR_VELOCITY",
+      "priority": "PRIMARY | SECONDARY | CONTINGENCY",
+      "parameter_changes": {{}},
+      "expected_impact": "Evidence-based expected direction without future revenue promises",
+      "risk_level": "LOW | MEDIUM | HIGH",
+      "rationale": "Why this action is recommended"
+    }}
+  ],
+  "proposal": {{
+    "type": "TEST | MONITOR | INVESTIGATE | REJECT",
+    "min_spend": null,
+    "cashback_pct": null,
+    "cashback_cap": null,
+    "rationale": "Why this proposal follows the evidence"
+  }},
   "reason": "Required if stopping"
 }}
 

@@ -123,10 +123,7 @@ class SafeChatBotService:
                 }
 
             findings = investigation.get("findings") or []
-            highlights = [
-                str(item.get("observation") or item)
-                for item in findings[:4]
-            ]
+            highlights = [str(item.get("observation") or item) for item in findings[:4]]
             answer = investigation.get("summary") or "Adaptive alert investigation completed."
             if highlights:
                 answer += "\n" + "\n".join(f"- {highlight}" for highlight in highlights)
@@ -147,6 +144,43 @@ class SafeChatBotService:
             if limitation_summary:
                 answer += f"\n\nEvidence status: {limitation_summary}"
 
+            recommendations = investigation.get("recommendations") or []
+            if recommendations:
+                answer += "\n\nRecommended actions:"
+                for recommendation in recommendations[:5]:
+                    action = recommendation.get("action_type") or "MONITOR_VELOCITY"
+                    priority = recommendation.get("priority") or "PRIMARY"
+                    rationale = recommendation.get("rationale") or ""
+                    answer += f"\n- {priority}: {action}"
+                    if rationale:
+                        answer += f" - {rationale}"
+
+            proposal = investigation.get("proposal") or {}
+            if proposal:
+                answer += "\n\nLLM proposal:"
+                answer += f"\n- Type: {proposal.get('type') or 'INVESTIGATE'}"
+                if proposal.get("min_spend") is not None:
+                    answer += f"\n- Minimum spend: ₹{proposal.get('min_spend')}"
+                if proposal.get("cashback_pct") is not None:
+                    answer += f"\n- Cashback: {proposal.get('cashback_pct')}%"
+                if proposal.get("cashback_cap") is not None:
+                    answer += f"\n- Cashback cap: ₹{proposal.get('cashback_cap')}"
+                answer += f"\n- Policy: {proposal.get('policy_status') or 'NEEDS_REVIEW'}"
+                if proposal.get("policy_reason"):
+                    answer += f"\n- Reason: {proposal.get('policy_reason')}"
+                answer += "\n- Human approval required: true"
+
+            investigation_trace = investigation.get("investigation_trace") or []
+            if investigation_trace:
+                answer += "\n\nInvestigation process:"
+                for step in investigation_trace:
+                    iteration = step.get("iteration")
+                    purpose = step.get("purpose") or step.get("decision") or "Investigation step"
+                    decision_reason = step.get("decision_reason") or step.get("reason") or ""
+                    answer += f"\n- Step {iteration}: {purpose}"
+                    if decision_reason:
+                        answer += f" — {decision_reason}"
+
             queries = investigation.get("queries") or []
             return {
                 "success": True,
@@ -158,6 +192,10 @@ class SafeChatBotService:
                 "status": investigation.get("status"),
                 "intent": "ADAPTIVE_ALERT_INVESTIGATION",
                 "result_highlights": highlights,
+                "investigation_trace": investigation_trace,
+                "queries_executed": queries,
+                "recommendations": recommendations,
+                "proposal": proposal,
                 "tables_accessed": investigation.get("tables_accessed") or [],
             }
 
