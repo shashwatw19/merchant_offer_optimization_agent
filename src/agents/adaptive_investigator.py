@@ -202,6 +202,7 @@ class AdaptiveAlertInvestigator:
                     "source": ",".join(validation.tables_accessed),
                     "record_id": str(next(iter(row.values()), alert_id))[:128],
                     "fact": json.dumps(row, default=str, ensure_ascii=False)[:1000],
+                    "row": row,
                     "purpose": purpose,
                     "status": "VERIFIED_BY_QUERY",
                 })
@@ -362,18 +363,149 @@ SCHEMA CONTEXT:
             )
 
         findings = []
-        for item in evidence[:8]:
-            if item.get("status") != "UNAVAILABLE":
+        campaign_row = None
+        city_rows = []
+
+        for item in evidence:
+            if item.get("status") == "UNAVAILABLE":
+                continue
+            row = item.get("row")
+            if not isinstance(row, dict):
+                continue
+            if "campaign_id" in row:
+                if campaign_row is None:
+                    campaign_row = {}
+                campaign_row.update(row)
+            elif "merchant_id" in row and campaign_row is not None:
+                campaign_row.update(row)
+            if "customer_city" in row:
+                city_rows.append(row)
+
+        if campaign_row:
+            redeeming = campaign_row.get("redeeming_customer_count")
+            targeted = campaign_row.get("targeted_customer_count")
+            observed = campaign_row.get("redemption_rate_pct")
+            threshold_value = alert.get("threshold_value")
+            threshold_text = (
+                f" below the {float(threshold_value):.1f}% alert threshold"
+                if threshold_value is not None
+                else ""
+            )
+            findings.append({
+                "observation": (
+                    f"Campaign {campaign_row.get('campaign_id')} redeemed {redeeming} of "
+                    f"{targeted} targeted customers ({observed}%)" + threshold_text + "."
+                ),
+                "evidence": [f"offers_gold.gold_campaign_results:{campaign_row.get('campaign_id')}"],
+            })
+
+            min_spend = alert.get("min_spend")
+            median_spend = campaign_row.get("median_txn_amount")
+            if min_spend is not None and median_spend is not None:
+                try:
+                    median_value = float(median_spend)
+                    threshold_value = float(min_spend)
+                    if median_value < threshold_value:
+                        hypotheses.append({
+                            "text": "Minimum-spend friction may be reducing redemption eligibility.",
+                            "status": "SUPPORTED",
+                            "rationale": (
+                                f"Median ticket ₹{median_value:,.0f} is below the "
+                                f"₹{threshold_value:,.0f} campaign minimum spend."
+                            ),
+                        })
+                    else:
+                        hypotheses.append({
+                            "text": "Minimum-spend friction is not the primary supported explanation.",
+                            "status": "REFUTED",
+                            "rationale": (
+                                f"Median ticket ₹{median_value:,.0f} is not below the "
+                                f"₹{threshold_value:,.0f} campaign minimum spend."
+                            ),
+                        })
+                except (TypeError, ValueError):
+                    pass
+
+            median_spend = campaign_row.get("median_txn_amount") if campaign_row else None
+            avg_spend = campaign_row.get("avg_txn_amount")
+            if median_spend is not None or avg_spend is not None:
+                spend_parts = []
+                if median_spend is not None:
+                    spend_parts.append(f"median ticket ₹{float(median_spend):,.0f}")
+                if avg_spend is not None:
+                    spend_parts.append(f"average ticket ₹{float(avg_spend):,.0f}")
+                min_spend = alert.get("min_spend")
+                threshold_text = (
+                    f" against the campaign minimum spend of ₹{float(min_spend):,.0f}"
+                    if min_spend is not None
+                    else ""
+                )
                 findings.append({
-                    "observation": item.get("fact", ""),
-                    "evidence": [item.get("source", "unknown")],
+                    "observation": f"Merchant spend profile shows {' and '.join(spend_parts)}{threshold_text}.",
+                    "evidence": [f"offers_gold.gold_merchant_spend_profile:{alert.get('merchant_id') or campaign_row.get('merchant_id')}"],
                 })
+
+        if city_rows:
+            city_summary = ", ".join(
+                f"{row.get('customer_city')} ({row.get('targeted_customer_count')} targeted)"
+                for row in city_rows
+                if row.get("customer_city") is not None
+            )
+            if city_summary:
+                findings.append({
+                    "observation": f"Observed audience city distribution: {city_summary}.",
+                    "evidence": ["offers_silver.offer_sends"],
+                })
+
+            city_count = sum(int(row.get("targeted_customer_count") or 0) for row in city_rows)
+            targeted_count = int(campaign_row.get("targeted_customer_count") or 0) if campaign_row else 0
+            if targeted_count > 0 and city_count < targeted_count:
+                missing_count = targeted_count - city_count
+                hypotheses.append({
+                    "text": "Geographic audience mismatch may be contributing to low redemption.",
+                    "status": "UNVERIFIED",
+                    "rationale": (
+                        f"City evidence covers {city_count} of {targeted_count} targeted customers; "
+                        f"{missing_count} customers are not represented in the city breakdown."
+                    ),
+                })
+
+        if not hypotheses:
+            hypotheses = [{
+                "text": "Low redemption has not yet been attributed to a specific root cause.",
+                "status": "UNVERIFIED",
+                "rationale": "The evidence collected is insufficient for a definitive root-cause conclusion.",
+            }]
+
+        queried_text = " ".join(
+            f"{query.get('purpose', '')} {' '.join(query.get('tables_accessed', []))}"
+            for query in queries
+        ).lower()
+        missing_evidence = []
+
+        if not (campaign_row and campaign_row.get("delivered_customer_count") is not None):
+            missing_evidence.append("Conversion and delivery-success evidence")
+        if "customer_reviews" not in queried_text:
+            missing_evidence.append("Customer review or sentiment evidence")
+        if "merchant_feedback" not in queried_text:
+            missing_evidence.append("Merchant operational-disruption evidence")
+
+        limitations = {
+            "missing_evidence": missing_evidence,
+            "root_cause_status": "NOT_ENOUGH_EVIDENCE" if missing_evidence else "EVIDENCE_COVERAGE_SUBSTANTIAL",
+            "summary": (
+                "Not enough evidence: " + "; ".join(missing_evidence) + " were not investigated."
+                if missing_evidence
+                else "No major evidence category was identified as missing by the governed investigation."
+            ),
+        }
 
         return {
             "status": "COMPLETE" if evidence else "INCONCLUSIVE",
             "summary": summary,
             "findings": findings,
             "hypotheses": hypotheses,
+            "limitations": limitations,
             "recommendations": [],
             "proposal": {"type": "INVESTIGATE", "rationale": "Adaptive evidence review completed; human review is required before operational action."},
             "human_approval_required": True,

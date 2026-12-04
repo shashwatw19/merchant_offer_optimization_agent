@@ -131,6 +131,22 @@ class SafeChatBotService:
             if highlights:
                 answer += "\n" + "\n".join(f"- {highlight}" for highlight in highlights)
 
+            hypotheses = investigation.get("hypotheses") or []
+            if hypotheses:
+                answer += "\n\nHypothesis assessment:"
+                for hypothesis in hypotheses[:5]:
+                    status = str(hypothesis.get("status") or "UNVERIFIED").upper()
+                    text = hypothesis.get("text") or ""
+                    rationale = hypothesis.get("rationale") or ""
+                    answer += f"\n- {status}: {text}"
+                    if rationale:
+                        answer += f" {rationale}"
+
+            limitations = investigation.get("limitations") or {}
+            limitation_summary = limitations.get("summary")
+            if limitation_summary:
+                answer += f"\n\nEvidence status: {limitation_summary}"
+
             queries = investigation.get("queries") or []
             return {
                 "success": True,
