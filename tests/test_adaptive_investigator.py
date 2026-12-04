@@ -77,6 +77,38 @@ def test_synthesis_reports_supported_unverified_and_missing_evidence():
     assert report["limitations"]["root_cause_status"] == "NOT_ENOUGH_EVIDENCE"
 
 
+def test_synthesis_normalizes_send_count_city_evidence():
+    investigator = AdaptiveAlertInvestigator(
+        bq_client=Mock(),
+        catalog=Mock(),
+        genai_client=None,
+    )
+    alert = {
+        "alert_id": "ALT-86438148",
+        "campaign_id": "CMP_101",
+        "merchant_id": "M001",
+        "threshold_value": 5.0,
+        "min_spend": 2500,
+    }
+
+    report = investigator._synthesize_report(
+        alert=alert,
+        evidence=[
+            {"status": "VERIFIED_BY_QUERY", "row": {"customer_city": "Bengaluru", "send_count": 25}},
+            {"status": "VERIFIED_BY_QUERY", "row": {"customer_city": "Pune", "send_count": 25}},
+        ],
+        queries=[{"purpose": "Verify audience cities", "tables_accessed": ["offers_silver.offer_sends", "offers_silver.customers"]}],
+        investigation_path=[],
+        hypotheses=[],
+        evidence_missing=["Customer review or sentiment evidence"],
+    )
+
+    city_finding = next(item for item in report["findings"] if "audience city distribution" in item["observation"])
+    assert "Bengaluru (25 targeted)" in city_finding["observation"]
+    assert "Pune (25 targeted)" in city_finding["observation"]
+    assert report["limitations"]["missing_evidence"].count("Customer review or sentiment evidence") == 1
+
+
 def test_llm_proposal_is_validated_against_allowlist():
     investigator = AdaptiveAlertInvestigator(
         bq_client=Mock(),

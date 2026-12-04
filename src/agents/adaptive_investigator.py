@@ -320,11 +320,13 @@ class AdaptiveAlertInvestigator:
             queries=queries,
             investigation_path=investigation_path,
             hypotheses=hypotheses,
+            evidence_missing=final_decision.get("evidence_missing") or [],
         )
         report["alert_id"] = alert_id
         report["campaign_id"] = alert.get("campaign_id")
         report["merchant_id"] = alert.get("merchant_id")
         report["queries"] = queries
+        report["queries_executed"] = queries
         report["investigation_path"] = investigation_path
         report["evidence"] = accumulated_evidence
         report["tables_accessed"] = sorted({
@@ -485,6 +487,7 @@ SCHEMA CONTEXT:
         queries: List[Dict[str, Any]],
         investigation_path: List[str],
         hypotheses: List[Dict[str, Any]],
+        evidence_missing: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         if not evidence:
             summary = (
@@ -517,7 +520,12 @@ SCHEMA CONTEXT:
             elif "merchant_id" in row and campaign_row is not None:
                 campaign_row.update(row)
             if "customer_city" in row:
-                city_rows.append(row)
+                normalized_city_row = dict(row)
+                normalized_city_row.setdefault(
+                    "targeted_customer_count",
+                    row.get("send_count", row.get("count", 0)),
+                )
+                city_rows.append(normalized_city_row)
 
         if campaign_row:
             redeeming = campaign_row.get("redeeming_customer_count")
@@ -621,12 +629,17 @@ SCHEMA CONTEXT:
         ).lower()
         missing_evidence = []
 
+        if evidence_missing:
+            missing_evidence.extend(str(item).strip() for item in evidence_missing if str(item).strip())
+
         if not (campaign_row and campaign_row.get("delivered_customer_count") is not None):
             missing_evidence.append("Conversion and delivery-success evidence")
         if "customer_reviews" not in queried_text:
             missing_evidence.append("Customer review or sentiment evidence")
         if "merchant_feedback" not in queried_text:
             missing_evidence.append("Merchant operational-disruption evidence")
+
+        missing_evidence = list(dict.fromkeys(missing_evidence))
 
         limitations = {
             "missing_evidence": missing_evidence,
