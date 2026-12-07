@@ -254,13 +254,27 @@ def test_chatbot_always_runs_live_investigation_with_report_context_and_preserve
         {
             "decision": "QUERY",
             "purpose": "Fetch live alert ALT-777",
+            "hypothesis_being_tested": "Retrieve alert threshold and observed metric",
+            "decision_reason": "Start from alerts table",
             "sql": "SELECT * FROM `prj-imp-act-campaign.offers_gold.alerts` WHERE alert_id = 'ALT-777' LIMIT 1",
             "row_limit": 1,
         },
-        # 3. Investigation step 2: conclude
+        # 3. Investigation step 2: follow-up query
+        {
+            "decision": "QUERY",
+            "purpose": "Fetch campaign terms and spend profile",
+            "hypothesis_being_tested": "Check if minimum spend exceeds typical ticket size",
+            "decision_reason": "Compare campaign terms with merchant spend",
+            "sql": "SELECT campaign_id, min_spend FROM `prj-imp-act-campaign.offers_silver.campaigns` WHERE campaign_id = 'CMP777' LIMIT 1",
+            "row_limit": 1,
+        },
+        # 4. Investigation step 3: conclude
         {
             "decision": "CONCLUDE",
             "purpose": "Conclude live investigation",
+            "hypothesis_being_tested": "All hypotheses verified",
+            "decision_reason": "Threshold mismatch confirmed",
+            "sql": None,
             "alert_found": True,
             "alert_id": "ALT-777",
             "campaign_id": "CMP777",
@@ -273,24 +287,26 @@ def test_chatbot_always_runs_live_investigation_with_report_context_and_preserve
             "recommendations": [{"action_type": "ADJUST_THRESHOLD", "priority": "PRIMARY", "rationale": "Lower min_spend."}],
             "proposal": {"type": "TEST", "min_spend": 1500, "cashback_pct": 10, "cashback_cap": 200, "rationale": "Within allowlist."},
         },
-        # 4. Routing call for non-investigation question "Show recent alerts"
+        # 5. Routing call for non-investigation question "Show recent alerts"
         {
             "is_alert_investigation": False,
             "alert_ref": None,
             "needs_clarification": False,
         },
-        # 5. AnalystChatService._detect_intent for "Show recent alerts"
+        # 6. AnalystChatService._detect_intent for "Show recent alerts"
         {"intent": "DATABASE_QUERY", "is_ambiguous": False},
-        # 6. AnalystChatService._generate_sql
+        # 7. AnalystChatService._generate_sql
         "```sql\nSELECT alert_id, status FROM `prj-imp-act-campaign.offers_gold.alerts` LIMIT 5\n```",
-        # 7. AnalystChatService._synthesize_results
+        # 8. AnalystChatService._synthesize_results
         {"business_summary": "Here are the 1 recent alert(s).", "result_highlights": ["ALT-777 is OPEN."]},
     ])
 
     bq_client = Mock()
     bq_client.project = "prj-imp-act-campaign"
-    bq_client.query.return_value.result.return_value = [
-        {"alert_id": "ALT-777", "campaign_id": "CMP777", "merchant_id": "M777", "status": "OPEN"}
+    bq_client.query.return_value.result.side_effect = [
+        [{"alert_id": "ALT-777", "campaign_id": "CMP777", "merchant_id": "M777", "status": "OPEN"}],
+        [{"campaign_id": "CMP777", "min_spend": 2500}],
+        [{"alert_id": "ALT-777", "campaign_id": "CMP777", "merchant_id": "M777", "status": "OPEN"}],
     ]
     bq_client.query.return_value.total_bytes_processed = 1024
 
@@ -303,6 +319,14 @@ def test_chatbot_always_runs_live_investigation_with_report_context_and_preserve
     assert inv_res["success"] is True
     assert inv_res["intent"] == "ADAPTIVE_ALERT_INVESTIGATION"
     assert "Live investigation of ALT-777 completed." in inv_res["answer"]
+    assert "ROOT CAUSE" in inv_res["answer"]
+    assert "KEY FINDINGS" in inv_res["answer"]
+    assert "HYPOTHESIS ASSESSMENT" in inv_res["answer"]
+    assert "INVESTIGATION REASONING STEPS" in inv_res["answer"]
+    assert "GENERATED SQL QUERIES" in inv_res["answer"]
+    assert "offers_gold.alerts" in inv_res["answer"]
+    assert "offers_silver.campaigns" in inv_res["answer"]
+    assert len(inv_res["queries_executed"]) == 2
     assert inv_res["proposal"]["policy_status"] == "APPROVED"
 
     qna_res = chatbot.ask("Show recent alerts")
@@ -323,6 +347,33 @@ def test_chatbot_investigation_without_genai_client_returns_error_not_fallback()
 
     assert res["success"] is False
     assert "not configured" in res["answer"].lower()
+    bq_client.query.assert_not_called()
+
+
+def test_chatbot_asks_clarification_for_this_alert_without_report_context():
+    genai_client, _ = _fake_genai_client([
+        # Even if the LLM tries to pull CMP_101 from old chat history, it must ask for clarification
+        {
+            "is_alert_investigation": True,
+            "alert_ref": "CMP_101",
+            "needs_clarification": False,
+            "clarification_question": None,
+        }
+    ])
+    bq_client = Mock()
+    bq_client.project = "prj-imp-act-campaign"
+
+    chatbot = SafeChatBotService(bq_client=bq_client, ai_client=genai_client)
+    res = chatbot.ask(
+        "investigate this alert",
+        history=[{"role": "assistant", "content": "Campaign CMP_101 has an R1 alert."}],
+        report_context=None,
+    )
+
+    assert res["success"] is True
+    assert res["status"] == "CLARIFICATION_NEEDED"
+    assert res["intent"] == "CLARIFICATION"
+    assert "alert id" in res["answer"].lower()
     bq_client.query.assert_not_called()
 
 

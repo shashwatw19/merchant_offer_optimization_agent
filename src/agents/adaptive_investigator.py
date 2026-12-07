@@ -33,11 +33,11 @@ Return ONLY a JSON object with this exact shape:
 }}
 
 Rules:
-- Set "is_alert_investigation": true when the user asks to investigate, analyze, diagnose, debug, explain why an alert fired, or find the root cause of an alert — whether they give an explicit ID (e.g. "Investigate alert ALT-12345", "Analyze INC-99", "Why did ALT-12345 trigger?"), refer to an active/recent alert (e.g. "Analyze this alert", "Find the root cause of this alert", "Investigate this"), or ask to investigate the latest/open alert.
+- Set "is_alert_investigation": true when the user asks to investigate, analyze, diagnose, debug, explain why an alert fired, or find the root cause of an alert — whether they give an explicit ID (e.g. "Investigate alert ALT-12345", "Analyze INC-99", "Why did ALT-12345 trigger?"), refer to an active/recent alert (e.g. "Analyze this alert", "Find the root cause of this alert", "Investigate this"), ask to investigate the latest/open alert, OR are replying with an alert ID after a clarification question.
 - Set "is_alert_investigation": false for general analytics/listing/aggregation questions (e.g. "Show recent alerts", "Which campaigns have active R1 alerts?", "How many open alerts are there?", "Top 5 merchants", "Recent negative reviews"), greetings, or simple factual look-ups about a specific number/proposal already stated in the active report (e.g. "What is the proposed min_spend in this report?", "Summarize this report").
-- If "is_alert_investigation" is true and the user refers to "this alert" / "the alert" WITHOUT any alert ID in the question, WITHOUT any alert_id in ACTIVE REPORT CONTEXT, and WITHOUT any alert mentioned in CONVERSATION HISTORY (and not asking for "latest"):
-  set "needs_clarification": true and provide a concise "clarification_question" asking which alert ID they want to investigate.
-- If ACTIVE REPORT CONTEXT has an alert_id and the user says "this alert", set "alert_ref" to that alert_id.
+- When ACTIVE REPORT CONTEXT has an alert_id and the user says "this alert" / "the alert", set "alert_ref" to that alert_id and "needs_clarification": false.
+- When ACTIVE REPORT CONTEXT is "None" (no alert_id) and the user says "investigate this alert" / "analyze this alert" / "find the root cause of this alert" WITHOUT specifying an alert ID in USER MESSAGE and WITHOUT asking for "latest"/"most recent":
+  do NOT guess or pull an ID from earlier general chat turns in CONVERSATION HISTORY; instead set "needs_clarification": true, "alert_ref": null, and provide a concise "clarification_question" asking which alert ID they want to investigate.
 
 CONVERSATION HISTORY:
 {conversation_history}
@@ -344,11 +344,47 @@ class AdaptiveAlertInvestigator:
             )
             parsed = self._parse_json_response(getattr(response, "text", "") or "")
             if isinstance(parsed, dict) and "is_alert_investigation" in parsed:
+                is_inv = bool(parsed.get("is_alert_investigation"))
+                resolved_alert_ref = parsed.get("alert_ref")
+                needs_clarification = bool(parsed.get("needs_clarification", False))
+                clarification_question = parsed.get("clarification_question")
+
+                if is_inv:
+                    active_report_alert_id = (
+                        str(report_context.get("alert_id")).strip()
+                        if isinstance(report_context, dict) and report_context.get("alert_id")
+                        else None
+                    )
+                    lowered_q = cleaned.lower()
+                    asks_for_latest = any(
+                        kw in lowered_q for kw in ("latest", "most recent", "newest")
+                    )
+                    deictic_ref = any(
+                        phrase in lowered_q for phrase in ("this alert", "that alert", "the alert", "investigate this", "analyze this", "analyse this")
+                    )
+
+                    if active_report_alert_id:
+                        if not resolved_alert_ref or str(resolved_alert_ref).upper() in {"ACTIVE_REPORT", "NONE", "NULL"}:
+                            resolved_alert_ref = active_report_alert_id
+                    else:
+                        ref_str = str(resolved_alert_ref or "").strip()
+                        ref_in_question = bool(ref_str and ref_str.lower() in lowered_q)
+                        if not asks_for_latest and (
+                            not ref_str
+                            or ref_str.upper() in {"ACTIVE_REPORT", "FROM_HISTORY", "NONE", "NULL"}
+                            or (deictic_ref and not ref_in_question)
+                        ):
+                            needs_clarification = True
+                            resolved_alert_ref = None
+                            clarification_question = clarification_question or (
+                                "Which alert would you like me to investigate? Please specify the Alert ID (for example, ALT-12345)."
+                            )
+
                 return {
-                    "is_alert_investigation": bool(parsed.get("is_alert_investigation")),
-                    "alert_ref": parsed.get("alert_ref"),
-                    "needs_clarification": bool(parsed.get("needs_clarification", False)),
-                    "clarification_question": parsed.get("clarification_question"),
+                    "is_alert_investigation": is_inv,
+                    "alert_ref": resolved_alert_ref,
+                    "needs_clarification": needs_clarification,
+                    "clarification_question": clarification_question,
                 }
         except Exception as exc:
             logger.warning("LLM investigation routing failed: %s", sanitize_pii(str(exc)))

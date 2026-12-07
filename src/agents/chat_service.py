@@ -149,68 +149,127 @@ class SafeChatBotService:
 
             findings = investigation.get("findings") or []
             highlights = [str(item.get("observation") or item) for item in findings[:6]]
-            answer = investigation.get("summary") or "Adaptive alert investigation completed."
-            if highlights:
-                answer += "\n" + "\n".join(f"- {highlight}" for highlight in highlights)
 
+            sections: List[str] = []
+
+            # 1. Header & Executive Summary
+            meta_parts = []
+            if investigation.get("alert_id"):
+                meta_parts.append(f"Alert: {investigation['alert_id']}")
+            if investigation.get("campaign_id"):
+                meta_parts.append(f"Campaign: {investigation['campaign_id']}")
+            if investigation.get("merchant_id"):
+                meta_parts.append(f"Merchant: {investigation['merchant_id']}")
+            header = "INVESTIGATION REPORT" + (f" ({' | '.join(meta_parts)})" if meta_parts else "")
+            summary_text = investigation.get("summary") or "Adaptive alert investigation completed."
+            sections.append(f"{header}\n{'-' * len(header)}\n{summary_text}")
+
+            # 2. Root Cause
             root_cause = investigation.get("root_cause")
             if root_cause:
-                answer += f"\n\nRoot cause: {root_cause}"
+                sections.append(f"ROOT CAUSE\n{root_cause}")
 
+            # 3. Key Findings
+            if findings:
+                finding_lines = []
+                for item in findings[:8]:
+                    if isinstance(item, dict):
+                        obs = str(item.get("observation") or "").strip()
+                        evs = [str(e) for e in (item.get("evidence") or []) if e]
+                        line = f"- {obs}" + (f" [Evidence: {', '.join(evs)}]" if evs else "")
+                    else:
+                        line = f"- {item}"
+                    finding_lines.append(line)
+                sections.append("KEY FINDINGS\n" + "\n".join(finding_lines))
+
+            # 4. Hypothesis Assessment
             hypotheses = investigation.get("hypotheses") or []
             if hypotheses:
-                answer += "\n\nHypothesis assessment:"
-                for hypothesis in hypotheses[:5]:
+                hyp_lines = []
+                for hypothesis in hypotheses[:6]:
                     status = str(hypothesis.get("status") or "UNVERIFIED").upper()
                     text = hypothesis.get("text") or ""
                     rationale = hypothesis.get("rationale") or ""
-                    answer += f"\n- {status}: {text}"
+                    line = f"- [{status}] {text}"
                     if rationale:
-                        answer += f" {rationale}"
+                        line += f" — {rationale}"
+                    hyp_lines.append(line)
+                sections.append("HYPOTHESIS ASSESSMENT\n" + "\n".join(hyp_lines))
 
+            # 5. Evidence Status
             limitations = investigation.get("limitations") or {}
             limitation_summary = limitations.get("summary")
             if limitation_summary:
-                answer += f"\n\nEvidence status: {limitation_summary}"
+                sections.append(f"EVIDENCE STATUS\n{limitation_summary}")
 
+            # 6. Recommended Actions
             recommendations = investigation.get("recommendations") or []
             if recommendations:
-                answer += "\n\nRecommended actions:"
-                for recommendation in recommendations[:5]:
+                rec_lines = []
+                for recommendation in recommendations[:6]:
                     action = recommendation.get("action_type") or "MONITOR_VELOCITY"
                     priority = recommendation.get("priority") or "PRIMARY"
                     rationale = recommendation.get("rationale") or ""
-                    answer += f"\n- {priority}: {action}"
+                    line = f"- [{priority}] {action}"
                     if rationale:
-                        answer += f" - {rationale}"
+                        line += f": {rationale}"
+                    rec_lines.append(line)
+                sections.append("RECOMMENDED ACTIONS\n" + "\n".join(rec_lines))
 
+            # 7. Proposal
             proposal = investigation.get("proposal") or {}
             if proposal:
-                answer += "\n\nLLM proposal:"
-                answer += f"\n- Type: {proposal.get('type') or 'INVESTIGATE'}"
+                prop_lines = [f"- Type: {proposal.get('type') or 'INVESTIGATE'}"]
                 if proposal.get("min_spend") is not None:
-                    answer += f"\n- Minimum spend: ₹{proposal.get('min_spend')}"
+                    prop_lines.append(f"- Minimum spend: ₹{proposal.get('min_spend')}")
                 if proposal.get("cashback_pct") is not None:
-                    answer += f"\n- Cashback: {proposal.get('cashback_pct')}%"
+                    prop_lines.append(f"- Cashback: {proposal.get('cashback_pct')}%")
                 if proposal.get("cashback_cap") is not None:
-                    answer += f"\n- Cashback cap: ₹{proposal.get('cashback_cap')}"
-                answer += f"\n- Policy: {proposal.get('policy_status') or 'NEEDS_REVIEW'}"
-                if proposal.get('policy_reason'):
-                    answer += f"\n- Reason: {proposal.get('policy_reason')}"
-                answer += "\n- Human approval required: true"
+                    prop_lines.append(f"- Cashback cap: ₹{proposal.get('cashback_cap')}")
+                prop_lines.append(f"- Policy: {proposal.get('policy_status') or 'NEEDS_REVIEW'}")
+                if proposal.get("policy_reason"):
+                    prop_lines.append(f"- Reason: {proposal.get('policy_reason')}")
+                if proposal.get("rationale"):
+                    prop_lines.append(f"- Rationale: {proposal.get('rationale')}")
+                prop_lines.append("- Human approval required: true")
+                sections.append("PROPOSAL\n" + "\n".join(prop_lines))
 
+            # 8. Reasoning Steps & All Generated Queries (at the end)
             investigation_trace = investigation.get("investigation_trace") or []
             if investigation_trace:
-                answer += "\n\nInvestigation process:"
+                step_lines = []
                 for step in investigation_trace:
                     iteration = step.get("iteration")
-                    purpose = step.get("purpose") or step.get("decision") or "Investigation step"
+                    decision = step.get("decision") or "STEP"
+                    purpose = step.get("purpose") or decision
+                    hypothesis_before = step.get("hypothesis_before")
                     decision_reason = step.get("decision_reason") or step.get("reason") or ""
-                    answer += f"\n- Step {iteration}: {purpose}"
+                    line = f"- Step {iteration} ({decision}): {purpose}"
+                    if hypothesis_before:
+                        line += f"\n  Hypothesis tested: {hypothesis_before}"
                     if decision_reason:
-                        answer += f" — {decision_reason}"
+                        line += f"\n  Reasoning: {decision_reason}"
+                    if step.get("sql"):
+                        line += f"\n  Rows returned: {step.get('rows_returned', 0)}"
+                    if step.get("error"):
+                        line += f"\n  Error: {step['error']}"
+                    step_lines.append(line)
+                sections.append("INVESTIGATION REASONING STEPS\n" + "\n".join(step_lines))
 
             queries = investigation.get("queries") or []
+            if queries:
+                query_lines = []
+                for idx, q in enumerate(queries, start=1):
+                    q_purpose = q.get("purpose") or "Query"
+                    q_rows = q.get("rows_returned", 0)
+                    q_sql = q.get("sql") or ""
+                    query_lines.append(
+                        f"Query {idx} (Step {q.get('iteration', idx)} — {q_purpose}, {q_rows} row(s)):\n{q_sql}"
+                    )
+                sections.append("GENERATED SQL QUERIES\n" + "\n\n".join(query_lines))
+
+            answer = "\n\n".join(sections)
+
             return {
                 "success": True,
                 "error": None,

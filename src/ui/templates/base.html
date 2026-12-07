@@ -50,15 +50,19 @@
       <div>
         <div style="font-weight:700;font-size:14px;display:flex;align-items:center;gap:6px;">
           <span>Offer Analyst</span>
-          
         </div>
         <div style="font-size:11px;color:#94a3b8;margin-top:2px;">Campaigns, merchants, alerts &amp; active reports</div>
-        <div id="chat-report-badge" style="display:none;margin-top:4px;font-size:10.5px;color:#93c5fd;background:rgba(37,99,235,0.2);border:1px solid rgba(96,165,250,0.35);border-radius:4px;padding:2px 6px;width:fit-content;"></div>
       </div>
       <div style="display:flex;align-items:center;gap:6px;">
         <button id="chat-clear-btn" onclick="clearChatHistory()" style="background:rgba(148,163,184,0.14);border:1px solid #475569;border-radius:6px;color:#cbd5e1;cursor:pointer;font-size:11px;font-weight:600;padding:4px 8px;" title="Delete chat history">Delete chat</button>
         <button onclick="toggleChatDrawer()" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:18px;line-height:1;padding:4px;" title="Close chat">&times;</button>
       </div>
+    </div>
+
+    <!-- Active Report Context Tag -->
+    <div id="chat-report-context-bar" style="display:none;background:#eff6ff;border-bottom:1px solid #bfdbfe;padding:6px 12px;align-items:center;justify-content:space-between;gap:8px;">
+      <span id="chat-report-badge" style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#1d4ed8;background:#dbeafe;border:1px solid #93c5fd;border-radius:999px;padding:2px 9px;"></span>
+      <span style="font-size:10.5px;color:#3b82f6;font-weight:500;">Active context</span>
     </div>
 
     <!-- Suggested Questions Pill Container -->
@@ -121,6 +125,366 @@
       box.appendChild(userMsgDiv);
     }
 
+    function createReportSection(title, accentColor) {
+      const section = document.createElement('div');
+      section.style.background = '#ffffff';
+      section.style.border = '1px solid #e2e8f0';
+      section.style.borderLeft = '3px solid ' + (accentColor || '#2563eb');
+      section.style.borderRadius = '6px';
+      section.style.padding = '8px 10px';
+      section.style.marginTop = '8px';
+
+      const heading = document.createElement('div');
+      heading.style.fontSize = '10.5px';
+      heading.style.fontWeight = '700';
+      heading.style.letterSpacing = '0.04em';
+      heading.style.textTransform = 'uppercase';
+      heading.style.color = '#475569';
+      heading.style.marginBottom = '4px';
+      heading.textContent = title;
+      section.appendChild(heading);
+
+      return section;
+    }
+
+    function createBadge(text, bg, fg) {
+      const badge = document.createElement('span');
+      badge.style.display = 'inline-block';
+      badge.style.background = bg;
+      badge.style.color = fg;
+      badge.style.fontSize = '10px';
+      badge.style.fontWeight = '700';
+      badge.style.padding = '2px 6px';
+      badge.style.borderRadius = '4px';
+      badge.style.marginRight = '6px';
+      badge.textContent = text;
+      return badge;
+    }
+
+    function renderInvestigationReport(container, inv) {
+      // Header bar with entity IDs and status
+      const header = document.createElement('div');
+      header.style.display = 'flex';
+      header.style.flexWrap = 'wrap';
+      header.style.alignItems = 'center';
+      header.style.justifyContent = 'space-between';
+      header.style.gap = '6px';
+      header.style.paddingBottom = '6px';
+      header.style.borderBottom = '1px solid #cbd5e1';
+
+      const meta = document.createElement('div');
+      meta.style.fontWeight = '700';
+      meta.style.fontSize = '12.5px';
+      meta.style.color = '#0f172a';
+      const metaParts = [];
+      if (inv.alert_id) metaParts.push(inv.alert_id);
+      if (inv.campaign_id) metaParts.push(inv.campaign_id);
+      if (inv.merchant_id) metaParts.push(inv.merchant_id);
+      meta.textContent = metaParts.length ? ('Investigation Report · ' + metaParts.join(' · ')) : 'Alert Investigation Report';
+      header.appendChild(meta);
+
+      const statusVal = String(inv.status || 'COMPLETE').toUpperCase();
+      header.appendChild(createBadge(
+        statusVal,
+        statusVal === 'COMPLETE' ? '#dcfce7' : '#fef3c7',
+        statusVal === 'COMPLETE' ? '#166534' : '#92400e'
+      ));
+      container.appendChild(header);
+
+      // 1. Executive Summary
+      if (inv.summary) {
+        const sec = createReportSection('Executive Summary', '#2563eb');
+        const p = document.createElement('div');
+        p.style.fontSize = '12.5px';
+        p.style.color = '#1e293b';
+        p.textContent = inv.summary;
+        sec.appendChild(p);
+        container.appendChild(sec);
+      }
+
+      // 2. Root Cause
+      if (inv.root_cause) {
+        const sec = createReportSection('Root Cause', '#dc2626');
+        sec.style.background = '#fff7ed';
+        const p = document.createElement('div');
+        p.style.fontSize = '12.5px';
+        p.style.fontWeight = '600';
+        p.style.color = '#7c2d12';
+        p.textContent = inv.root_cause;
+        sec.appendChild(p);
+        container.appendChild(sec);
+      }
+
+      // 3. Key Findings
+      if (Array.isArray(inv.findings) && inv.findings.length) {
+        const sec = createReportSection('Key Findings', '#0284c7');
+        const ul = document.createElement('ul');
+        ul.style.margin = '0';
+        ul.style.paddingLeft = '16px';
+        ul.style.display = 'flex';
+        ul.style.flexDirection = 'column';
+        ul.style.gap = '6px';
+        for (const item of inv.findings) {
+          const li = document.createElement('li');
+          li.style.fontSize = '12px';
+          li.style.color = '#1e293b';
+          const obs = typeof item === 'object' ? (item.observation || '') : String(item);
+          li.textContent = obs;
+          if (item && Array.isArray(item.evidence) && item.evidence.length) {
+            const evDiv = document.createElement('div');
+            evDiv.style.fontSize = '10.5px';
+            evDiv.style.color = '#64748b';
+            evDiv.style.marginTop = '2px';
+            evDiv.textContent = 'Evidence: ' + item.evidence.join(', ');
+            li.appendChild(evDiv);
+          }
+          ul.appendChild(li);
+        }
+        sec.appendChild(ul);
+        container.appendChild(sec);
+      }
+
+      // 4. Hypothesis Assessment
+      if (Array.isArray(inv.hypotheses) && inv.hypotheses.length) {
+        const sec = createReportSection('Hypothesis Assessment', '#7c3aed');
+        const list = document.createElement('div');
+        list.style.display = 'flex';
+        list.style.flexDirection = 'column';
+        list.style.gap = '6px';
+        for (const h of inv.hypotheses) {
+          const row = document.createElement('div');
+          row.style.fontSize = '12px';
+          const st = String(h.status || 'UNVERIFIED').toUpperCase();
+          const colors = st === 'SUPPORTED'
+            ? ['#dcfce7', '#166534']
+            : st === 'REFUTED'
+              ? ['#fee2e2', '#991b1b']
+              : ['#e2e8f0', '#334155'];
+          row.appendChild(createBadge(st, colors[0], colors[1]));
+          const txt = document.createElement('span');
+          txt.style.fontWeight = '600';
+          txt.textContent = h.text || '';
+          row.appendChild(txt);
+          if (h.rationale) {
+            const rat = document.createElement('div');
+            rat.style.fontSize = '11.5px';
+            rat.style.color = '#475569';
+            rat.style.marginTop = '2px';
+            rat.textContent = h.rationale;
+            row.appendChild(rat);
+          }
+          list.appendChild(row);
+        }
+        sec.appendChild(list);
+        container.appendChild(sec);
+      }
+
+      // 5. Evidence Status
+      if (inv.limitations && inv.limitations.summary) {
+        const sec = createReportSection('Evidence Status', '#64748b');
+        const p = document.createElement('div');
+        p.style.fontSize = '11.5px';
+        p.style.color = '#475569';
+        p.textContent = inv.limitations.summary;
+        sec.appendChild(p);
+        container.appendChild(sec);
+      }
+
+      // 6. Recommended Actions
+      if (Array.isArray(inv.recommendations) && inv.recommendations.length) {
+        const sec = createReportSection('Recommended Actions', '#059669');
+        const list = document.createElement('div');
+        list.style.display = 'flex';
+        list.style.flexDirection = 'column';
+        list.style.gap = '6px';
+        for (const rec of inv.recommendations) {
+          const row = document.createElement('div');
+          row.style.fontSize = '12px';
+          row.appendChild(createBadge(String(rec.priority || 'PRIMARY').toUpperCase(), '#dbeafe', '#1e40af'));
+          const act = document.createElement('strong');
+          act.textContent = rec.action_type || 'MONITOR_VELOCITY';
+          row.appendChild(act);
+          if (rec.rationale) {
+            const rat = document.createElement('div');
+            rat.style.fontSize = '11.5px';
+            rat.style.color = '#475569';
+            rat.style.marginTop = '2px';
+            rat.textContent = rec.rationale;
+            row.appendChild(rat);
+          }
+          list.appendChild(row);
+        }
+        sec.appendChild(list);
+        container.appendChild(sec);
+      }
+
+      // 7. Proposal
+      if (inv.proposal && inv.proposal.type) {
+        const sec = createReportSection('Proposal', '#0f766e');
+        const parts = ['Type: ' + inv.proposal.type];
+        if (inv.proposal.min_spend !== null && inv.proposal.min_spend !== undefined) {
+          parts.push('Min Spend: ₹' + inv.proposal.min_spend);
+        }
+        if (inv.proposal.cashback_pct !== null && inv.proposal.cashback_pct !== undefined) {
+          parts.push('Cashback: ' + inv.proposal.cashback_pct + '%');
+        }
+        if (inv.proposal.cashback_cap !== null && inv.proposal.cashback_cap !== undefined) {
+          parts.push('Cap: ₹' + inv.proposal.cashback_cap);
+        }
+        parts.push('Policy: ' + (inv.proposal.policy_status || 'NEEDS_REVIEW'));
+        const summaryLine = document.createElement('div');
+        summaryLine.style.fontSize = '12px';
+        summaryLine.style.fontWeight = '600';
+        summaryLine.textContent = parts.join(' · ');
+        sec.appendChild(summaryLine);
+        if (inv.proposal.rationale) {
+          const rat = document.createElement('div');
+          rat.style.fontSize = '11.5px';
+          rat.style.color = '#475569';
+          rat.style.marginTop = '3px';
+          rat.textContent = inv.proposal.rationale;
+          sec.appendChild(rat);
+        }
+        const approval = document.createElement('div');
+        approval.style.fontSize = '10.5px';
+        approval.style.color = '#64748b';
+        approval.style.marginTop = '3px';
+        approval.textContent = 'Human approval required before applying changes.';
+        sec.appendChild(approval);
+        container.appendChild(sec);
+      }
+
+      // 8. Reasoning Steps & All LLM-Generated Queries (at the end)
+      const trace = Array.isArray(inv.investigation_trace) ? inv.investigation_trace : [];
+      const queries = Array.isArray(inv.queries_executed) ? inv.queries_executed : [];
+      if (trace.length || queries.length) {
+        const details = document.createElement('details');
+        details.open = true;
+        details.style.marginTop = '10px';
+        details.style.borderTop = '1px dashed #cbd5e1';
+        details.style.paddingTop = '8px';
+
+        const summary = document.createElement('summary');
+        summary.style.cursor = 'pointer';
+        summary.style.fontSize = '11.5px';
+        summary.style.fontWeight = '700';
+        summary.style.color = '#1d4ed8';
+        summary.textContent = `Reasoning Steps & Generated Queries (${trace.length} step(s), ${queries.length} quer${queries.length === 1 ? 'y' : 'ies'})`;
+        details.appendChild(summary);
+
+        const stepsWrap = document.createElement('div');
+        stepsWrap.style.marginTop = '8px';
+        stepsWrap.style.display = 'flex';
+        stepsWrap.style.flexDirection = 'column';
+        stepsWrap.style.gap = '8px';
+
+        for (const step of trace) {
+          const card = document.createElement('div');
+          card.style.background = '#ffffff';
+          card.style.border = '1px solid #cbd5e1';
+          card.style.borderRadius = '6px';
+          card.style.padding = '8px';
+          card.style.fontSize = '11.5px';
+
+          const top = document.createElement('div');
+          top.style.fontWeight = '700';
+          top.style.color = '#0f172a';
+          const dec = String(step.decision || 'STEP').toUpperCase();
+          const badgeColors = dec === 'QUERY_FAILED'
+            ? ['#fee2e2', '#991b1b']
+            : dec === 'CONCLUDE'
+              ? ['#dcfce7', '#166534']
+              : ['#e0f2fe', '#0369a1'];
+          top.appendChild(createBadge('Step ' + (step.iteration ?? ''), '#f1f5f9', '#334155'));
+          top.appendChild(createBadge(dec, badgeColors[0], badgeColors[1]));
+          const purp = document.createElement('span');
+          purp.textContent = step.purpose || '';
+          top.appendChild(purp);
+          card.appendChild(top);
+
+          if (step.hypothesis_before) {
+            const hyp = document.createElement('div');
+            hyp.style.color = '#475569';
+            hyp.style.marginTop = '4px';
+            hyp.textContent = 'Hypothesis tested: ' + step.hypothesis_before;
+            card.appendChild(hyp);
+          }
+          if (step.decision_reason) {
+            const rsn = document.createElement('div');
+            rsn.style.color = '#334155';
+            rsn.style.marginTop = '2px';
+            rsn.textContent = 'Reasoning: ' + step.decision_reason;
+            card.appendChild(rsn);
+          }
+          if (step.error) {
+            const err = document.createElement('div');
+            err.style.color = '#b91c1c';
+            err.style.marginTop = '3px';
+            err.textContent = 'Error: ' + step.error;
+            card.appendChild(err);
+          }
+          if (step.sql) {
+            const metaSql = document.createElement('div');
+            metaSql.style.fontSize = '10.5px';
+            metaSql.style.color = '#64748b';
+            metaSql.style.marginTop = '4px';
+            metaSql.textContent = `Query (${step.rows_returned ?? 0} row(s)):`;
+            card.appendChild(metaSql);
+
+            const pre = document.createElement('pre');
+            pre.style.marginTop = '4px';
+            pre.style.marginBottom = '0';
+            pre.style.background = '#0f172a';
+            pre.style.color = '#38bdf8';
+            pre.style.padding = '7px';
+            pre.style.borderRadius = '4px';
+            pre.style.overflowX = 'auto';
+            pre.style.fontFamily = 'var(--mono, monospace)';
+            pre.style.fontSize = '10.5px';
+            pre.style.whiteSpace = 'pre-wrap';
+            pre.textContent = step.sql;
+            card.appendChild(pre);
+          }
+          stepsWrap.appendChild(card);
+        }
+
+        // If any queries exist without a matching trace entry, list them explicitly
+        const tracedSqls = new Set(trace.map(s => s.sql).filter(Boolean));
+        const extraQueries = queries.filter(q => q && q.sql && !tracedSqls.has(q.sql));
+        for (const q of extraQueries) {
+          const card = document.createElement('div');
+          card.style.background = '#ffffff';
+          card.style.border = '1px solid #cbd5e1';
+          card.style.borderRadius = '6px';
+          card.style.padding = '8px';
+          card.style.fontSize = '11.5px';
+
+          const lbl = document.createElement('div');
+          lbl.style.fontWeight = '600';
+          lbl.textContent = `${q.purpose || 'Query'} (${q.rows_returned ?? 0} row(s))`;
+          card.appendChild(lbl);
+
+          const pre = document.createElement('pre');
+          pre.style.marginTop = '4px';
+          pre.style.marginBottom = '0';
+          pre.style.background = '#0f172a';
+          pre.style.color = '#38bdf8';
+          pre.style.padding = '7px';
+          pre.style.borderRadius = '4px';
+          pre.style.overflowX = 'auto';
+          pre.style.fontFamily = 'var(--mono, monospace)';
+          pre.style.fontSize = '10.5px';
+          pre.style.whiteSpace = 'pre-wrap';
+          pre.textContent = q.sql;
+          card.appendChild(pre);
+          stepsWrap.appendChild(card);
+        }
+
+        details.appendChild(stepsWrap);
+        container.appendChild(details);
+      }
+    }
+
     function renderBotMessage(box, msg) {
       const botMsgDiv = document.createElement('div');
       botMsgDiv.style.alignSelf = 'flex-start';
@@ -132,6 +496,12 @@
       botMsgDiv.style.fontSize = '13px';
       botMsgDiv.style.lineHeight = '1.45';
       botMsgDiv.style.maxWidth = '92%';
+
+      if (msg.success && msg.investigation) {
+        renderInvestigationReport(botMsgDiv, msg.investigation);
+        box.appendChild(botMsgDiv);
+        return;
+      }
 
       const answerDiv = document.createElement('div');
       answerDiv.style.whiteSpace = 'pre-wrap';
@@ -235,6 +605,7 @@
     function toggleChatDrawer() {
       const drawer = document.getElementById('chat-drawer');
       if (drawer.style.display === 'none' || !drawer.style.display) {
+        initReportContextBadge();
         drawer.style.display = 'flex';
         const box = document.getElementById('chat-messages');
         if (box) box.scrollTop = box.scrollHeight;
@@ -300,6 +671,23 @@
           success: Boolean(data.success),
           sql: data.sql || null,
           records_found: data.records_found || 0,
+          intent: data.intent || null,
+          investigation: (data.intent === 'ADAPTIVE_ALERT_INVESTIGATION' && data.data) ? {
+            alert_id: data.data.alert_id || null,
+            campaign_id: data.data.campaign_id || null,
+            merchant_id: data.data.merchant_id || null,
+            status: data.data.status || data.status || 'COMPLETE',
+            summary: data.data.summary || '',
+            root_cause: data.data.root_cause || null,
+            findings: data.data.findings || [],
+            hypotheses: data.data.hypotheses || [],
+            limitations: data.data.limitations || {},
+            recommendations: data.data.recommendations || [],
+            proposal: data.data.proposal || {},
+            investigation_trace: data.investigation_trace || data.data.investigation_trace || [],
+            queries_executed: data.queries_executed || data.data.queries_executed || [],
+            tables_accessed: data.tables_accessed || data.data.tables_accessed || [],
+          } : null,
         };
         renderBotMessage(box, botRecord);
         storedChatMessages.push(botRecord);
@@ -319,17 +707,21 @@
     }
 
     loadChatFromStorage();
-    (function initReportContextBadge() {
+    function initReportContextBadge() {
+      const bar = document.getElementById('chat-report-context-bar');
       const badge = document.getElementById('chat-report-badge');
       const ctx = window.activeReportContext;
       if (badge && ctx && (ctx.alert_id || ctx.campaign_id)) {
         const parts = [];
         if (ctx.alert_id) parts.push(ctx.alert_id);
         if (ctx.campaign_id) parts.push(ctx.campaign_id);
-        badge.textContent = 'Report context: ' + parts.join(' · ');
-        badge.style.display = 'inline-block';
+        badge.textContent = 'Using report context: ' + parts.join(' · ');
+        if (bar) bar.style.display = 'flex';
+      } else if (bar) {
+        bar.style.display = 'none';
       }
-    })();
+    }
+    initReportContextBadge();
   </script>
 </body>
 </html>
