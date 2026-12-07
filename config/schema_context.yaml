@@ -2,12 +2,23 @@
 # This file is the single source of truth for table schemas and join relationships
 # passed as context to the analytics chatbot.
 
-version: 1
+version: 2
 dialect: GoogleSQL
 
 datasets:
   offers_gold: "Curated analytical and reporting tables (prefer these for campaign performance, merchant spend, and alerts)."
   offers_silver: "Normalized operational entity and event tables."
+
+investigation_guide:
+  alert_entry_table: offers_gold.alerts
+  alert_id_column: alert_id
+  rule_definition_table: offers_gold.rule_config
+  preferred_baseline_layer: offers_gold
+  detailed_evidence_layer: offers_silver
+  notes:
+    - "Start alert investigations by querying offers_gold.alerts (and offers_gold.rule_config when rule_id is present) to get the live alert record and rule threshold."
+    - "Use offers_gold tables for baseline aggregates and spend profiles, then traverse declared relationships into offers_silver event, transaction, delivery, review, and feedback tables."
+    - "Do not assume a fixed playbook; select tables and joins dynamically based on the alert's metric, entity keys, and available schema relationships."
 
 tables:
   offers_gold.gold_campaign_results:

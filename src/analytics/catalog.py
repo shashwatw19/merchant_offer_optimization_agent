@@ -1,7 +1,9 @@
 """Merchant Offer table catalog and question-aware schema context."""
 
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set
+
+import yaml
 
 from analytics.models import ColumnMetadata, TableMetadata
 
@@ -327,13 +329,81 @@ class MetadataCatalog:
         custom_tables: Optional[Dict[str, TableMetadata]] = None,
         schema_context_path: Optional[Path] = None,
     ):
-        self.tables = custom_tables or BUILTIN_TABLE_CATALOG.copy()
         self.schema_context_path = schema_context_path or DEFAULT_SCHEMA_CONTEXT_PATH
         self._cached_schema_context: Optional[str] = None
+        if custom_tables is not None:
+            self.tables = dict(custom_tables)
+        else:
+            self.tables = self._load_tables_from_yaml() or BUILTIN_TABLE_CATALOG.copy()
         self._synonym_index: Dict[str, Set[str]] = {}
         for table_name, metadata in self.tables.items():
             for synonym in metadata.business_synonyms:
                 self._synonym_index.setdefault(synonym.lower().strip(), set()).add(table_name)
+
+    def _load_tables_from_yaml(self) -> Optional[Dict[str, TableMetadata]]:
+        """Build TableMetadata catalog directly from schema_context.yaml."""
+        if not self.schema_context_path.is_file():
+            return None
+        try:
+            raw_text = self.schema_context_path.read_text(encoding="utf-8")
+            data = yaml.safe_load(raw_text) or {}
+        except Exception:
+            return None
+
+        raw_tables = data.get("tables")
+        if not isinstance(raw_tables, dict) or not raw_tables:
+            return None
+
+        joins_by_table: Dict[str, List[str]] = {}
+        for rel in data.get("relationships") or []:
+            if not isinstance(rel, dict):
+                continue
+            from_ref = str(rel.get("from") or "").strip()
+            to_ref = str(rel.get("to") or "").strip()
+            if "." in from_ref and "." in to_ref:
+                from_tbl = ".".join(from_ref.split(".")[:2])
+                join_expr = f"{from_ref} = {to_ref}"
+                joins_by_table.setdefault(from_tbl, []).append(join_expr)
+
+        loaded: Dict[str, TableMetadata] = {}
+        for full_name, spec in raw_tables.items():
+            if not isinstance(spec, dict):
+                continue
+            parts = str(full_name).split(".", 1)
+            if len(parts) == 2:
+                dataset_id, table_id = parts
+            else:
+                dataset_id, table_id = "", parts[0]
+
+            cols: List[ColumnMetadata] = []
+            for col in spec.get("columns") or []:
+                if not isinstance(col, dict) or not col.get("name"):
+                    continue
+                cols.append(
+                    ColumnMetadata(
+                        name=str(col["name"]),
+                        data_type=str(col.get("type") or col.get("data_type") or "STRING"),
+                        description=str(col.get("description") or ""),
+                    )
+                )
+
+            synonyms = [str(s) for s in (spec.get("synonyms") or []) if s]
+            loaded[str(full_name)] = TableMetadata(
+                table_id=table_id,
+                dataset_id=dataset_id,
+                full_table_name=str(full_name),
+                business_name=str(spec.get("business_name") or table_id),
+                description=str(spec.get("description") or ""),
+                business_synonyms=synonyms,
+                columns=cols,
+                common_joins=joins_by_table.get(str(full_name)) or None,
+            )
+
+        return loaded or None
+
+    def get_allowed_tables(self) -> Set[str]:
+        """Return the active set of permitted full table names."""
+        return set(self.tables.keys())
 
     def find_relevant_tables(self, question: str) -> List[TableMetadata]:
         question_lower = question.lower()

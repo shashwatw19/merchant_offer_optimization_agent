@@ -12,7 +12,7 @@ from uuid import uuid4
 from google.cloud import bigquery
 from tenacity import Retrying, retry_if_exception_type, stop_after_attempt, wait_exponential
 
-from analytics.catalog import BUILTIN_TABLE_CATALOG
+from analytics.catalog import get_metadata_catalog
 from analytics.models import QueryExecutionMetric, SQLValidationResult
 from analytics.validator import SQLSafetyValidator
 from core.bigquery_client import get_bigquery_client, make_serializable
@@ -91,7 +91,7 @@ class AnalyticsBigQueryClient:
         self.validator = validator or SQLSafetyValidator(
             max_allowed_limit=max_rows_limit,
             default_limit=default_limit,
-            allowed_tables=BUILTIN_TABLE_CATALOG,
+            allowed_tables=get_metadata_catalog().get_allowed_tables(),
             project_id=self.project_id,
         )
         self.rate_limiter = SimpleRateLimiter(max_requests=rate_limit_per_min, window_seconds=60)

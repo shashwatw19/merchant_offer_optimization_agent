@@ -63,7 +63,7 @@ class SafeChatBotService:
         validator = SQLSafetyValidator(
             max_allowed_limit=max_limit,
             default_limit=default_limit,
-            allowed_tables=ALLOWED_TABLES,
+            allowed_tables=self.service.catalog.get_allowed_tables(),
             project_id=self.project_id,
         )
         result = validator.validate(sql, request_limit=default_limit)
@@ -109,13 +109,38 @@ class SafeChatBotService:
                 "data": [],
             }
 
-        alert_id = self.adaptive_investigator.extract_alert_id(cleaned_question)
-        if alert_id:
-            investigation = self.adaptive_investigator.investigate(alert_id)
+        routing = self.adaptive_investigator.classify_investigation_request(
+            cleaned_question,
+            history=history,
+            report_context=report_context,
+        )
+        if routing.get("is_alert_investigation"):
+            if routing.get("needs_clarification"):
+                clarification = routing.get("clarification_question") or (
+                    "Please specify which alert ID you would like me to investigate."
+                )
+                return {
+                    "success": True,
+                    "error": None,
+                    "answer": clarification,
+                    "sql": None,
+                    "records_found": 0,
+                    "data": [],
+                    "status": "CLARIFICATION_NEEDED",
+                    "intent": "CLARIFICATION",
+                    "clarification_question": clarification,
+                }
+
+            investigation = self.adaptive_investigator.investigate(
+                cleaned_question,
+                alert_ref=routing.get("alert_ref"),
+                history=history,
+                report_context=report_context,
+            )
             if not investigation.get("success"):
                 return {
                     "success": False,
-                    "error": investigation.get("answer") or "Alert investigation failed.",
+                    "error": investigation.get("error") or investigation.get("answer") or "Alert investigation failed.",
                     "answer": investigation.get("answer") or "Alert investigation failed.",
                     "sql": None,
                     "records_found": 0,
@@ -123,10 +148,14 @@ class SafeChatBotService:
                 }
 
             findings = investigation.get("findings") or []
-            highlights = [str(item.get("observation") or item) for item in findings[:4]]
+            highlights = [str(item.get("observation") or item) for item in findings[:6]]
             answer = investigation.get("summary") or "Adaptive alert investigation completed."
             if highlights:
                 answer += "\n" + "\n".join(f"- {highlight}" for highlight in highlights)
+
+            root_cause = investigation.get("root_cause")
+            if root_cause:
+                answer += f"\n\nRoot cause: {root_cause}"
 
             hypotheses = investigation.get("hypotheses") or []
             if hypotheses:
@@ -166,7 +195,7 @@ class SafeChatBotService:
                 if proposal.get("cashback_cap") is not None:
                     answer += f"\n- Cashback cap: ₹{proposal.get('cashback_cap')}"
                 answer += f"\n- Policy: {proposal.get('policy_status') or 'NEEDS_REVIEW'}"
-                if proposal.get("policy_reason"):
+                if proposal.get('policy_reason'):
                     answer += f"\n- Reason: {proposal.get('policy_reason')}"
                 answer += "\n- Human approval required: true"
 

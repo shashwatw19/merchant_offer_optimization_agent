@@ -1,32 +1,176 @@
-"""Adaptive Alert Investigation for the Merchant Offer analyst chatbot.
+"""Generic, LLM-driven Alert Investigation for the Merchant Offer analyst chatbot.
 
-Phase 1 intentionally separates LLM planning from SQL execution:
-- the LLM chooses a purpose and generates a read-only SQL candidate;
-- existing catalog validation, row limits, cost ceilings, and retry controls execute it;
-- follow-up decisions are bounded and recorded for auditability.
+Architecture:
+- LLM = Investigation Planner & Root-Cause Synthesizer (single unified prompt)
+- Context File (config/schema_context.yaml) = Primary Knowledge Base
+- SQL / BigQuery Layer (AnalyticsBigQueryClient + SQLSafetyValidator) = Data Retrieval
+- Chatbot (SafeChatBotService) = Orchestrator
 """
 
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
-from google import genai
 from google.genai import types
 
+from analytics.catalog import MetadataCatalog, get_metadata_catalog
 from analytics.client import AnalyticsBigQueryClient, sanitize_pii
-from analytics.catalog import MetadataCatalog
-from core.bigquery_client import execute_query
 from core.config import get_config
 
 
 logger = logging.getLogger("adaptive.investigator")
 
-ALERT_ID_PATTERN = re.compile(r"\b[A-Z][A-Z0-9_-]{2,127}\b", re.IGNORECASE)
+
+INVESTIGATION_ROUTING_PROMPT = """You classify whether a user's message in the Merchant Offer Optimization chatbot is requesting an ALERT INVESTIGATION.
+
+Return ONLY a JSON object with this exact shape:
+{{
+  "is_alert_investigation": true | false,
+  "alert_ref": "Alert ID, campaign/merchant reference, 'ACTIVE_REPORT', 'FROM_HISTORY', 'LATEST', or null",
+  "needs_clarification": false,
+  "clarification_question": null
+}}
+
+Rules:
+- Set "is_alert_investigation": true when the user asks to investigate, analyze, diagnose, debug, explain why an alert fired, or find the root cause of an alert — whether they give an explicit ID (e.g. "Investigate alert ALT-12345", "Analyze INC-99", "Why did ALT-12345 trigger?"), refer to an active/recent alert (e.g. "Analyze this alert", "Find the root cause of this alert", "Investigate this"), or ask to investigate the latest/open alert.
+- Set "is_alert_investigation": false for general analytics/listing/aggregation questions (e.g. "Show recent alerts", "Which campaigns have active R1 alerts?", "How many open alerts are there?", "Top 5 merchants", "Recent negative reviews"), greetings, or simple factual look-ups about a specific number/proposal already stated in the active report (e.g. "What is the proposed min_spend in this report?", "Summarize this report").
+- If "is_alert_investigation" is true and the user refers to "this alert" / "the alert" WITHOUT any alert ID in the question, WITHOUT any alert_id in ACTIVE REPORT CONTEXT, and WITHOUT any alert mentioned in CONVERSATION HISTORY (and not asking for "latest"):
+  set "needs_clarification": true and provide a concise "clarification_question" asking which alert ID they want to investigate.
+- If ACTIVE REPORT CONTEXT has an alert_id and the user says "this alert", set "alert_ref" to that alert_id.
+
+CONVERSATION HISTORY:
+{conversation_history}
+
+ACTIVE REPORT CONTEXT:
+{active_report_context}
+
+USER MESSAGE:
+{question}
+"""
+
+
+INVESTIGATION_AGENT_PROMPT = """You are an autonomous Principal Analytics & Alert Investigation Agent for the Merchant Offer Optimization platform.
+Your job is to investigate an alert or performance anomaly end-to-end using the provided Database Schema & Relationship Context, gather factual evidence via read-only GoogleSQL queries, determine the true root cause(s), and produce a structured investigation report.
+
+You operate in an iterative loop (current iteration: {iteration} of {max_iterations}).
+At each step, either:
+1. Execute ONE targeted GoogleSQL query ("decision": "QUERY") to gather missing data, OR
+2. Conclude ("decision": "CONCLUDE") with a complete, evidence-backed investigation report.
+
+{force_conclude_instruction}
+
+======================================================================
+INPUT CONTEXT
+======================================================================
+GCP PROJECT ID: {project_id}
+USER REQUEST: {user_request}
+RESOLVED ALERT REFERENCE: {alert_ref}
+
+CONVERSATION HISTORY:
+{conversation_history}
+
+ACTIVE REPORT CONTEXT (reference only; always verify and investigate live in BigQuery):
+{active_report_context}
+
+PROPOSAL POLICY (for parameter recommendations if applicable):
+{policy_text}
+
+DATABASE SCHEMA & RELATIONSHIP CONTEXT (YAML):
+{schema_context}
+
+INVESTIGATION HISTORY & EVIDENCE COLLECTED SO FAR:
+{investigation_history}
+
+======================================================================
+INVESTIGATION STRATEGY & REASONING RULES
+======================================================================
+1. UNDERSTAND THE REQUEST & RESOLVE THE ALERT FIRST:
+   - Identify what alert, rule, campaign, merchant, or anomaly the user wants investigated.
+   - Do NOT assume any alert metadata is complete until you query live BigQuery tables.
+   - If you have not yet fetched the alert record from BigQuery, your FIRST query MUST retrieve the alert details (e.g., from the alerts table and rule configuration table defined in the schema context).
+   - If the user asks about "this alert" with an ID from ACTIVE REPORT CONTEXT or CONVERSATION HISTORY, query the live tables for that alert_id to run a fresh investigation.
+   - If the user asks about the "latest" or "most recent" alert, query the alerts table ordered by creation time.
+
+2. REASON ACROSS TABLE RELATIONSHIPS (NO FIXED PLAYBOOKS):
+   - Use ONLY tables, columns, and join relationships present in the DATABASE SCHEMA & RELATIONSHIP CONTEXT.
+   - Fully qualify every table name with `{project_id}` (for example: `` `{project_id}.offers_gold.alerts` ``).
+   - Start with Gold aggregate/profile tables to establish baselines and scope, then traverse relationships into Silver event, transaction, delivery, review, and feedback tables to test competing hypotheses.
+   - Treat the triggered rule/metric as a SYMPTOM, not the root cause. Dynamically investigate whatever angles fit the alert and schema, such as:
+     * Offer terms vs. transaction/ticket distribution
+     * Audience targeting, delivery reach, eligibility, and city alignment
+     * Time-window shifts, velocity drops, or budget exhaustion
+     * Qualitative signals (customer reviews, merchant operational feedback/closures)
+     * Peer/category benchmarks or any newly added domain tables in the schema context.
+
+3. QUERY DESIGN & SELF-CORRECTION:
+   - Generate ONE valid, read-only GoogleSQL `SELECT` or `WITH ... SELECT` statement per QUERY step.
+   - Include a `LIMIT` no greater than 200. Prefer aggregations (`COUNT`, `AVG`, `APPROX_QUANTILES`, `GROUP BY`) over raw row dumps when summarizing large event tables.
+   - Never select raw PII columns (email, phone, card number, account number) or generate DDL/DML.
+   - If a previous step in INVESTIGATION HISTORY failed with a SQL or validation error, diagnose the error against the schema context and issue a corrected query.
+   - Do not repeat an identical query that already succeeded.
+
+4. ROOT CAUSE ANALYSIS & STRUCTURED REPORT SYNTHESIS:
+   - Conclude as soon as you have sufficient evidence to confirm or refute plausible root causes, or if the alert does not exist, or if required evidence is unavailable.
+   - Every finding MUST cite concrete figures, entity IDs, dates, or observations returned in INVESTIGATION HISTORY. Never fabricate numbers or claim facts not observed in query results.
+   - If the requested alert ID was queried and no matching alert record exists in the database, set "decision": "CONCLUDE" and "alert_found": false with a clear explanation in "summary".
+
+======================================================================
+OUTPUT FORMAT (RETURN ONLY VALID JSON)
+======================================================================
+Return a single JSON object matching this exact schema:
+{{
+  "decision": "QUERY" | "CONCLUDE",
+  "purpose": "Short description of why this query is needed or what conclusion was reached",
+  "hypothesis_being_tested": "Specific hypothesis or evidence gap addressed in this step",
+  "decision_reason": "Concise reasoning linking prior evidence to this query or conclusion",
+  "sql": "Single GoogleSQL SELECT or WITH statement with LIMIT <= 200 (required when decision == 'QUERY', null when 'CONCLUDE')",
+  "row_limit": 100,
+
+  "alert_found": true,
+  "alert_id": "Resolved alert_id or null",
+  "campaign_id": "Resolved campaign_id or null",
+  "merchant_id": "Resolved merchant_id or null",
+
+  "summary": "2-4 sentence executive summary explaining what happened, the confirmed root cause(s), and recommended action",
+  "root_cause": "Concise statement of the primary supported root cause(s), or why it remains inconclusive",
+  "findings": [
+    {{
+      "observation": "Concrete factual finding with exact numbers, dates, and IDs from query results",
+      "evidence": ["dataset.table:record_or_scope"]
+    }}
+  ],
+  "hypotheses": [
+    {{
+      "text": "Clear testable hypothesis",
+      "status": "SUPPORTED" | "REFUTED" | "UNVERIFIED",
+      "rationale": "Exact evidence from queries supporting or refuting this hypothesis"
+    }}
+  ],
+  "evidence_gaps": ["Any missing data or uninvestigated areas limiting confidence"],
+  "recommendations": [
+    {{
+      "action_type": "ADJUST_THRESHOLD | TARGETING_OVERHAUL | PAUSE_CAMPAIGN | EXTEND_CAMPAIGN | MERCHANT_ESCALATION | MONITOR_VELOCITY | DATA_FIX",
+      "priority": "PRIMARY" | "SECONDARY" | "CONTINGENCY",
+      "parameter_changes": {{}},
+      "expected_impact": "Evidence-grounded expected operational impact without speculative future revenue promises",
+      "risk_level": "LOW" | "MEDIUM" | "HIGH",
+      "rationale": "Why this recommendation follows directly from the findings"
+    }}
+  ],
+  "proposal": {{
+    "type": "TEST" | "MONITOR" | "KEEP" | "INVESTIGATE" | "REJECT",
+    "min_spend": null,
+    "cashback_pct": null,
+    "cashback_cap": null,
+    "rationale": "Why this overall proposal follows the evidence"
+  }}
+}}
+"""
 
 
 class AdaptiveAlertInvestigator:
-    """Investigates one alert through governed LLM-selected follow-up queries."""
+    """Investigates alerts through a generic, single-prompt LLM planner over schema_context.yaml."""
 
     def __init__(
         self,
@@ -37,7 +181,7 @@ class AdaptiveAlertInvestigator:
         max_iterations: int = 6,
     ) -> None:
         self.config = get_config()
-        self.catalog = catalog
+        self.catalog = catalog or get_metadata_catalog()
         self.bq_client = bq_client or AnalyticsBigQueryClient()
         self.model_name = model_name or getattr(
             getattr(self.config, "agent", None), "model", "gemini-2.5-flash"
@@ -62,12 +206,31 @@ class AdaptiveAlertInvestigator:
         return dict(adaptive)
 
     def _validate_llm_proposal(self, proposal: Any) -> Dict[str, Any]:
-        """Conservatively reject malformed proposals and values outside centralized policy."""
+        """Conservatively validate proposed parameter modifications against centralized policy."""
         policy = self._proposal_policy()
         result = dict(proposal) if isinstance(proposal, dict) else {}
+        proposal_type = str(result.get("type") or "INVESTIGATE").upper()
+
+        raw_min_spend = result.get("min_spend")
+        raw_pct = result.get("cashback_pct")
+        raw_cap = result.get("cashback_cap")
+
+        # When no parameter modification is proposed for non-TEST actions, keep policy review neutral.
+        if (
+            proposal_type in {"INVESTIGATE", "MONITOR", "KEEP", "REJECT"}
+            and raw_min_spend is None
+            and raw_pct is None
+            and raw_cap is None
+        ):
+            result["policy_status"] = "NEEDS_REVIEW"
+            result["policy_reason"] = "No campaign parameter changes proposed."
+            result["human_approval_required"] = True
+            result["campaign_update_allowed"] = False
+            result["forecast_allowed"] = False
+            return result
 
         try:
-            min_spend = float(result.get("min_spend"))
+            min_spend = float(raw_min_spend)
         except (TypeError, ValueError):
             min_spend = None
 
@@ -75,11 +238,11 @@ class AdaptiveAlertInvestigator:
         allowed_match = min_spend in allowed if min_spend is not None else False
 
         try:
-            pct_match = float(result.get("cashback_pct")) == float(policy.get("cashback_percent", 10.0))
+            pct_match = float(raw_pct) == float(policy.get("cashback_percent", 10.0))
         except (TypeError, ValueError):
             pct_match = False
         try:
-            cap_match = float(result.get("cashback_cap")) == float(policy.get("cashback_cap", 200.0))
+            cap_match = float(raw_cap) == float(policy.get("cashback_cap", 200.0))
         except (TypeError, ValueError):
             cap_match = False
 
@@ -98,168 +261,254 @@ class AdaptiveAlertInvestigator:
         result["forecast_allowed"] = False
         return result
 
-    def extract_alert_id(self, question: str) -> Optional[str]:
-        """Extract an Alert ID only when the question clearly requests investigation."""
-        lowered = question.lower()
-        if not any(term in lowered for term in ("investigate", "investigation", "alert")):
+    @staticmethod
+    def _format_history_text(history: Optional[List[Any]]) -> str:
+        if not history or not isinstance(history, list):
+            return "None"
+        lines: List[str] = []
+        for item in history[-5:]:
+            if isinstance(item, dict):
+                role = "User" if item.get("role") == "user" else "Assistant"
+                content = str(item.get("content") or "").strip()
+            else:
+                role = "User" if getattr(item, "role", None) == "user" else "Assistant"
+                content = str(getattr(item, "content", "") or "").strip()
+            if content:
+                lines.append(f"{role}: {content[:800]}")
+        return "\n".join(lines) if lines else "None"
+
+    @staticmethod
+    def _format_report_context_text(report_context: Optional[Dict[str, Any]]) -> str:
+        if not report_context or not isinstance(report_context, dict):
+            return "None"
+        try:
+            serialized = json.dumps(report_context, indent=2, default=str, ensure_ascii=False)
+        except (TypeError, ValueError):
+            serialized = str(report_context)
+        if len(serialized) > 4000:
+            serialized = serialized[:4000] + "\n... [truncated]"
+        return serialized
+
+    @staticmethod
+    def _parse_json_response(text: str) -> Optional[Dict[str, Any]]:
+        cleaned = (text or "").strip()
+        match = re.search(r"```(?:json)?\s*(.*?)\s*```", cleaned, re.DOTALL | re.IGNORECASE)
+        if match:
+            cleaned = match.group(1).strip()
+        try:
+            parsed = json.loads(cleaned)
+            return parsed if isinstance(parsed, dict) else None
+        except json.JSONDecodeError:
             return None
 
-        patterns = (
-            r"(?:investigate|investigation)\s+(?:alert\s*)?(?:id\s*)?[:#]?\s*(A[A-Z0-9_-]+)",
-            r"alert\s+(?:id\s*)?[:#]?\s*(A[A-Z0-9_-]+)",
-            r"(?:^|\s)(A(?:LT)?[-_]?[A-Z0-9]+[-_A-Z0-9]*)(?=$|\s|[.,!?])",
+    def classify_investigation_request(
+        self,
+        question: str,
+        history: Optional[List[Any]] = None,
+        report_context: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Determine via LLM whether the user is requesting a live alert investigation."""
+        cleaned = (question or "").strip()
+        if not cleaned:
+            return {"is_alert_investigation": False}
+
+        # When no LLM client is configured, only intercept explicit investigation requests so
+        # investigate() can surface a clear error without altering general chatbot behavior.
+        if self.genai_client is None:
+            lowered = cleaned.lower()
+            explicit_investigation = bool(
+                re.search(r"\b(?:investigate|investigation|root\s+cause)\b", lowered)
+                or re.search(r"\b(?:analyze|analyse|diagnose|debug)\b.*\balert\b", lowered)
+                or re.search(r"\balert\b.*\b(?:analyze|analyse|diagnose|debug|why\s+did\s+.*\btrigger)\b", lowered)
+            )
+            return {
+                "is_alert_investigation": explicit_investigation,
+                "alert_ref": None,
+                "needs_clarification": False,
+                "clarification_question": None,
+            }
+
+        prompt = INVESTIGATION_ROUTING_PROMPT.format(
+            conversation_history=self._format_history_text(history),
+            active_report_context=self._format_report_context_text(report_context),
+            question=cleaned,
         )
-        for pattern in patterns:
-            match = re.search(pattern, question, re.IGNORECASE)
-            if match:
-                value = match.group(1).strip().upper()
-                generic_words = {
-                    "A", "ALERT", "ALERTS", "ALT", "INVESTIGATE",
-                    "INVESTIGATEALERT", "INVESTIGATION", "ID",
+        try:
+            response = self.genai_client.models.generate_content(
+                model=self.model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.0,
+                ),
+            )
+            parsed = self._parse_json_response(getattr(response, "text", "") or "")
+            if isinstance(parsed, dict) and "is_alert_investigation" in parsed:
+                return {
+                    "is_alert_investigation": bool(parsed.get("is_alert_investigation")),
+                    "alert_ref": parsed.get("alert_ref"),
+                    "needs_clarification": bool(parsed.get("needs_clarification", False)),
+                    "clarification_question": parsed.get("clarification_question"),
                 }
-                if value not in generic_words:
-                    return value
-        return None
+        except Exception as exc:
+            logger.warning("LLM investigation routing failed: %s", sanitize_pii(str(exc)))
+            return {
+                "is_alert_investigation": False,
+                "routing_error": sanitize_pii(str(exc)),
+            }
 
-    def resolve_alert(self, alert_id: str) -> Dict[str, Any]:
-        """Resolve an alert and basic campaign/merchant context with parameterized SQL."""
-        project = self.config.gcp.project_id
-        gold = self.config.gcp.gold_dataset
-        silver = self.config.gcp.silver_dataset
-        sql = f"""
-        SELECT
-          a.alert_id,
-          a.campaign_id,
-          a.merchant_id,
-          a.rule_id,
-          a.metric_name,
-          a.metric_value,
-          a.threshold_value,
-          a.status,
-          a.created_at,
-          a.summary,
-          c.objective,
-          c.start_date,
-          c.end_date,
-          c.min_spend,
-          c.cashback_pct,
-          c.cashback_cap,
-          c.budget,
-          c.status AS campaign_status,
-          m.name AS merchant_name,
-          m.category AS merchant_category,
-          m.city AS merchant_city
-        FROM `{project}.{gold}.alerts` a
-        LEFT JOIN `{project}.{silver}.campaigns` c
-          ON c.campaign_id = a.campaign_id
-        LEFT JOIN `{project}.{silver}.merchants` m
-          ON m.merchant_id = COALESCE(a.merchant_id, c.merchant_id)
-        WHERE a.alert_id = @alert_id
-        LIMIT 1
-        """
+        return {"is_alert_investigation": False}
 
-        from google.cloud import bigquery
+    def investigate(
+        self,
+        request_or_alert_id: str,
+        *,
+        alert_ref: Optional[str] = None,
+        history: Optional[List[Any]] = None,
+        report_context: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Run a generic, single-prompt LLM investigation loop and return a structured report."""
+        raw_input = (request_or_alert_id or "").strip()
+        if alert_ref is None and raw_input and " " not in raw_input:
+            resolved_ref: Optional[str] = raw_input
+            user_request = f"Investigate alert {raw_input}"
+        else:
+            resolved_ref = alert_ref
+            user_request = raw_input or (f"Investigate alert {alert_ref}" if alert_ref else "Investigate alert")
 
-        rows = execute_query(
-            sql,
-            parameters=[bigquery.ScalarQueryParameter("alert_id", "STRING", alert_id)],
-        )
-        if not rows:
-            return {"success": False, "error": f"Alert '{alert_id}' was not found."}
-        return {"success": True, "alert": rows[0]}
-
-    def investigate(self, alert_id: str) -> Dict[str, Any]:
-        """Run a bounded adaptive evidence-gathering loop and return a dossier."""
-        resolved = self.resolve_alert(alert_id)
-        if not resolved["success"]:
+        if self.genai_client is None:
+            error_msg = "Alert investigation failed: Gemini LLM client is not configured."
             return {
                 "success": False,
-                "alert_id": alert_id,
-                "answer": resolved["error"],
+                "alert_id": resolved_ref,
+                "error": error_msg,
+                "answer": error_msg,
                 "evidence": [],
                 "queries": [],
                 "tables_accessed": [],
             }
 
-        alert = resolved["alert"]
         schema_context = (
             self.catalog.get_full_schema_context()
             if self.catalog is not None
             else ""
         )
+        project_id = (
+            getattr(self.bq_client, "project_id", None)
+            or getattr(getattr(self.config, "gcp", None), "project_id", "prj-imp-act-campaign")
+        )
+        history_text = self._format_history_text(history)
+        report_context_text = self._format_report_context_text(report_context)
+
+        investigation_history: List[Dict[str, Any]] = []
         accumulated_evidence: List[Dict[str, Any]] = []
         queries: List[Dict[str, Any]] = []
         investigation_path: List[str] = []
-        hypotheses: List[Dict[str, Any]] = []
         investigation_trace: List[Dict[str, Any]] = []
-        final_decision: Dict[str, Any] = {}
+        final_decision: Optional[Dict[str, Any]] = None
 
         for iteration in range(1, self.max_iterations + 1):
-            if self.genai_client is None:
-                decision = self._fallback_plan(iteration, alert)
-            else:
-                decision = self._ask_llm_for_next_step(
-                    schema_context=schema_context,
-                    alert=alert,
-                    evidence=accumulated_evidence,
-                    investigation_path=investigation_path,
-                    hypotheses=hypotheses,
-                    iteration=iteration,
-                )
+            force_conclude = iteration == self.max_iterations
+            step = self._ask_llm_investigation_step(
+                project_id=project_id,
+                schema_context=schema_context,
+                user_request=user_request,
+                alert_ref=resolved_ref,
+                conversation_history=history_text,
+                active_report_context=report_context_text,
+                investigation_history=investigation_history,
+                iteration=iteration,
+                max_iterations=self.max_iterations,
+                force_conclude=force_conclude,
+            )
 
-            if not isinstance(decision, dict):
-                break
+            if not isinstance(step, dict):
+                error_msg = "Alert investigation failed: LLM planner did not return a valid JSON step."
+                return {
+                    "success": False,
+                    "alert_id": resolved_ref,
+                    "error": error_msg,
+                    "answer": error_msg,
+                    "evidence": accumulated_evidence,
+                    "queries": queries,
+                    "tables_accessed": sorted({t for q in queries for t in q.get("tables_accessed", [])}),
+                }
 
-            action = str(decision.get("decision", "STOP")).upper()
-            if action == "STOP":
-                hypotheses = decision.get("hypotheses") or hypotheses
-                stop_reason = str(decision.get("reason") or decision.get("decision_reason") or "Investigation stopped after evidence review.")
-                investigation_path.append(stop_reason)
-                final_decision = decision
+            if step.get("_error"):
+                error_msg = str(step["_error"])
+                return {
+                    "success": False,
+                    "alert_id": resolved_ref,
+                    "error": error_msg,
+                    "answer": error_msg,
+                    "evidence": accumulated_evidence,
+                    "queries": queries,
+                    "tables_accessed": sorted({t for q in queries for t in q.get("tables_accessed", [])}),
+                }
+
+            action = str(step.get("decision") or "CONCLUDE").upper()
+            if action in {"CONCLUDE", "STOP"}:
+                final_decision = step
+                purpose = str(step.get("purpose") or "Conclude investigation")
+                reason = str(step.get("decision_reason") or step.get("summary") or "Investigation concluded.")
+                investigation_path.append(reason)
                 investigation_trace.append({
                     "iteration": iteration,
-                    "decision": "STOP",
-                    "purpose": decision.get("purpose") or "Conclude investigation",
-                    "hypothesis_before": decision.get("hypothesis_before"),
-                    "decision_reason": decision.get("decision_reason") or stop_reason,
-                    "hypotheses": decision.get("hypotheses") or hypotheses,
-                    "evidence_missing": decision.get("evidence_missing") or [],
+                    "decision": "CONCLUDE",
+                    "purpose": purpose,
+                    "hypothesis_before": step.get("hypothesis_being_tested"),
+                    "decision_reason": reason,
+                    "hypotheses": step.get("hypotheses") or [],
+                    "evidence_missing": step.get("evidence_gaps") or [],
                     "sql": None,
                     "rows_returned": 0,
                 })
                 break
 
-            purpose = str(decision.get("purpose") or "Investigate alert evidence")
-            sql = str(decision.get("sql") or "").strip()
+            purpose = str(step.get("purpose") or "Query BigQuery for alert evidence")
+            sql = str(step.get("sql") or "").strip().rstrip(";")
             if not sql:
-                investigation_path.append(f"{purpose}: no SQL was produced")
-                break
+                investigation_history.append({
+                    "iteration": iteration,
+                    "purpose": purpose,
+                    "status": "FAILED",
+                    "error": "No SQL statement was provided for decision='QUERY'.",
+                })
+                investigation_path.append(f"{purpose}: no SQL provided")
+                continue
 
-            sql = sql.rstrip(";")
+            row_limit = min(max(int(step.get("row_limit") or 100), 1), 200)
             try:
                 rows, validation, metric = self.bq_client.execute_readonly_query(
                     sql=sql,
-                    user_question=f"Investigate alert {alert_id}: {purpose}",
-                    request_limit=min(int(decision.get("row_limit") or 100), 200),
+                    user_question=f"{user_request} ({purpose})",
+                    request_limit=row_limit,
                 )
             except Exception as exc:
                 safe_error = sanitize_pii(str(exc))
-                investigation_path.append(f"{purpose}: blocked or failed ({safe_error})")
+                investigation_path.append(f"{purpose}: query failed ({safe_error})")
                 investigation_trace.append({
                     "iteration": iteration,
                     "decision": "QUERY_FAILED",
                     "purpose": purpose,
-                    "hypothesis_before": decision.get("hypothesis_before"),
-                    "decision_reason": decision.get("decision_reason"),
+                    "hypothesis_before": step.get("hypothesis_being_tested"),
+                    "decision_reason": step.get("decision_reason"),
                     "sql": sql,
                     "rows_returned": 0,
                     "status": "FAILED",
                     "error": safe_error,
                 })
+                investigation_history.append({
+                    "iteration": iteration,
+                    "purpose": purpose,
+                    "sql": sql,
+                    "status": "FAILED",
+                    "error": safe_error,
+                })
                 accumulated_evidence.append({
                     "source": "query_failure",
-                    "record_id": alert_id,
-                    "fact": f"Query could not be used: {safe_error}",
+                    "record_id": str(resolved_ref or "alert"),
+                    "fact": f"Query failed: {safe_error}",
                     "purpose": purpose,
                     "status": "UNAVAILABLE",
                 })
@@ -275,157 +524,147 @@ class AdaptiveAlertInvestigator:
             }
             queries.append(query_record)
             investigation_path.append(purpose)
-            for row in rows[:20]:
+
+            sample_rows = rows[:25]
+            investigation_history.append({
+                "iteration": iteration,
+                "purpose": purpose,
+                "sql": validation.sanitized_sql,
+                "tables_accessed": validation.tables_accessed,
+                "status": "SUCCESS",
+                "rows_returned": len(rows),
+                "rows": sample_rows,
+            })
+            for row in sample_rows:
                 accumulated_evidence.append({
                     "source": ",".join(validation.tables_accessed),
-                    "record_id": str(next(iter(row.values()), alert_id))[:128],
+                    "record_id": str(next(iter(row.values()), resolved_ref or "row"))[:128],
                     "fact": json.dumps(row, default=str, ensure_ascii=False)[:1000],
                     "row": row,
                     "purpose": purpose,
                     "status": "VERIFIED_BY_QUERY",
                 })
 
-            for hypothesis in decision.get("hypotheses") or []:
-                if isinstance(hypothesis, dict) and hypothesis.get("text"):
-                    item = dict(hypothesis)
-                    item.setdefault("status", "UNVERIFIED")
-                    hypotheses.append(item)
-
             investigation_trace.append({
                 "iteration": iteration,
                 "decision": "QUERY_EXECUTED",
                 "purpose": purpose,
-                "hypothesis_before": decision.get("hypothesis_before"),
-                "decision_reason": decision.get("decision_reason") or purpose,
+                "hypothesis_before": step.get("hypothesis_being_tested"),
+                "decision_reason": step.get("decision_reason") or purpose,
                 "sql": validation.sanitized_sql,
                 "tables_accessed": validation.tables_accessed,
-                "row_limit": decision.get("row_limit"),
+                "row_limit": row_limit,
                 "rows_returned": len(rows),
-                "hypotheses_after": decision.get("hypotheses") or [],
+                "hypotheses_after": step.get("hypotheses") or [],
                 "status": "SUCCESS",
             })
 
-        recommendations = [
-            item for item in (final_decision.get("recommendations") or [])
-            if isinstance(item, dict)
-        ]
-        proposal = self._validate_llm_proposal(final_decision.get("proposal") or {
-            "type": "INVESTIGATE",
-            "rationale": "Adaptive evidence review completed; human review is required.",
-        })
+            if force_conclude:
+                # If the model still issued a QUERY on the final iteration, run one synthesis step.
+                final_decision = self._ask_llm_investigation_step(
+                    project_id=project_id,
+                    schema_context=schema_context,
+                    user_request=user_request,
+                    alert_ref=resolved_ref,
+                    conversation_history=history_text,
+                    active_report_context=report_context_text,
+                    investigation_history=investigation_history,
+                    iteration=iteration + 1,
+                    max_iterations=self.max_iterations + 1,
+                    force_conclude=True,
+                )
+                if isinstance(final_decision, dict) and not final_decision.get("_error"):
+                    investigation_trace.append({
+                        "iteration": iteration + 1,
+                        "decision": "CONCLUDE",
+                        "purpose": final_decision.get("purpose") or "Conclude investigation",
+                        "hypothesis_before": final_decision.get("hypothesis_being_tested"),
+                        "decision_reason": final_decision.get("decision_reason") or "Final synthesis completed.",
+                        "hypotheses": final_decision.get("hypotheses") or [],
+                        "evidence_missing": final_decision.get("evidence_gaps") or [],
+                        "sql": None,
+                        "rows_returned": 0,
+                    })
 
-        report = self._synthesize_report(
-            alert=alert,
-            evidence=accumulated_evidence,
+        if not isinstance(final_decision, dict) or final_decision.get("_error"):
+            error_msg = (
+                str(final_decision.get("_error"))
+                if isinstance(final_decision, dict) and final_decision.get("_error")
+                else "Alert investigation could not produce a final structured report."
+            )
+            return {
+                "success": False,
+                "alert_id": resolved_ref,
+                "error": error_msg,
+                "answer": error_msg,
+                "evidence": accumulated_evidence,
+                "queries": queries,
+                "tables_accessed": sorted({t for q in queries for t in q.get("tables_accessed", [])}),
+            }
+
+        alert_found = final_decision.get("alert_found", True)
+        if alert_found is False:
+            not_found_msg = str(
+                final_decision.get("summary")
+                or f"Alert '{resolved_ref or user_request}' was not found."
+            )
+            return {
+                "success": False,
+                "alert_id": final_decision.get("alert_id") or resolved_ref,
+                "error": not_found_msg,
+                "answer": not_found_msg,
+                "evidence": accumulated_evidence,
+                "queries": queries,
+                "tables_accessed": sorted({t for q in queries for t in q.get("tables_accessed", [])}),
+                "investigation_trace": investigation_trace,
+            }
+
+        return self._build_report_from_llm_output(
+            final_decision=final_decision,
+            fallback_alert_id=resolved_ref,
+            accumulated_evidence=accumulated_evidence,
             queries=queries,
             investigation_path=investigation_path,
-            hypotheses=hypotheses,
-            evidence_missing=final_decision.get("evidence_missing") or [],
+            investigation_trace=investigation_trace,
         )
-        report["alert_id"] = alert_id
-        report["campaign_id"] = alert.get("campaign_id")
-        report["merchant_id"] = alert.get("merchant_id")
-        report["queries"] = queries
-        report["queries_executed"] = queries
-        report["investigation_path"] = investigation_path
-        report["evidence"] = accumulated_evidence
-        report["tables_accessed"] = sorted({
-            table
-            for query in queries
-            for table in query.get("tables_accessed", [])
-        })
-        report["success"] = True
-        report["investigation_trace"] = investigation_trace
-        report["final_decision"] = final_decision
 
-        unique_hypotheses: Dict[str, Dict[str, Any]] = {}
-        for hypothesis in report.get("hypotheses") or []:
-            text = str(hypothesis.get("text") or "").strip()
-            normalized = " ".join(text.lower().split())
-            if text and normalized not in unique_hypotheses:
-                unique_hypotheses[normalized] = hypothesis
-
-        report["hypotheses"] = list(unique_hypotheses.values())
-        report["recommendations"] = recommendations
-        report["proposal"] = proposal
-        report["alert_id"] = alert_id
-        return report
-
-    def _ask_llm_for_next_step(
+    def _ask_llm_investigation_step(
         self,
+        project_id: str,
         schema_context: str,
-        alert: Dict[str, Any],
-        evidence: List[Dict[str, Any]],
-        investigation_path: List[str],
-        hypotheses: List[Dict[str, Any]],
+        user_request: str,
+        alert_ref: Optional[str],
+        conversation_history: str,
+        active_report_context: str,
+        investigation_history: List[Dict[str, Any]],
         iteration: int,
+        max_iterations: int,
+        force_conclude: bool = False,
     ) -> Dict[str, Any]:
-        evidence_text = json.dumps(evidence[-30:], default=str, ensure_ascii=False)
         policy_text = json.dumps(self._proposal_policy(), default=str, ensure_ascii=False)
-        prompt = f"""
-You are conducting an adaptive, evidence-led investigation for one merchant offer alert.
-Use only the supplied schema context and choose the next useful fact to establish.
-Do not follow fixed R1/R2/R3 playbook branches. You may stop whenever the evidence is sufficient,
-insufficient, conflicting, or the maximum useful investigation depth has been reached.
-
-ITERATION: {iteration}
-ALERT:
-{json.dumps(alert, default=str, ensure_ascii=False)}
-INVESTIGATION PATH:
-{json.dumps(investigation_path, ensure_ascii=False)}
-CURRENT HYPOTHESIS STATES:
-{json.dumps(hypotheses[-20:], ensure_ascii=False)}
-ACCUMULATED EVIDENCE:
-{evidence_text}
-PROPOSAL POLICY:
-{policy_text}
-
-Return only a JSON object:
-{{
-  "decision": "QUERY | STOP",
-  "purpose": "Shortest description of why this query is needed",
-  "hypothesis_before": "The hypothesis or evidence gap being tested",
-  "decision_reason": "Concise reason for choosing this query or stopping",
-  "sql": "A single GoogleSQL SELECT or WITH statement, or null",
-  "row_limit": 100,
-  "hypotheses": [
-    {{"text": "Hypothesis", "status": "UNVERIFIED | SUPPORTED | REFUTED", "rationale": "Reason"}}
-  ],
-  "evidence_missing": ["Evidence categories not yet investigated"],
-  "recommendations": [
-    {{
-      "action_type": "ADJUST_THRESHOLD | TARGETING_OVERHAUL | MERCHANT_ESCALATION | MONITOR_VELOCITY",
-      "priority": "PRIMARY | SECONDARY | CONTINGENCY",
-      "parameter_changes": {{}},
-      "expected_impact": "Evidence-based expected direction without future revenue promises",
-      "risk_level": "LOW | MEDIUM | HIGH",
-      "rationale": "Why this action is recommended"
-    }}
-  ],
-  "proposal": {{
-    "type": "TEST | MONITOR | INVESTIGATE | REJECT",
-    "min_spend": null,
-    "cashback_pct": null,
-    "cashback_cap": null,
-    "rationale": "Why this proposal follows the evidence"
-  }},
-  "reason": "Required if stopping"
-}}
-
-Rules:
-- Generate one read-only query only.
-- Use exact table and column names from the schema context.
-- Fully qualify all tables with the project prefix.
-- Prefer Gold aggregates for performance facts and Silver event tables for detailed evidence.
-- Use parameter literals only through static, non-PII-safe values or entity IDs already in the alert context.
-- Never select customer email, phone, account number, card number, or raw PII.
-- Never use DDL or DML.
-- Include a LIMIT no greater than 200.
-- If data is missing or evidence is weak, report that explicitly and stop rather than inventing facts.
-
-SCHEMA CONTEXT:
-{schema_context}
-"""
+        history_json = (
+            json.dumps(investigation_history, default=str, ensure_ascii=False)
+            if investigation_history
+            else "None yet. Start by querying the alerts table to retrieve the live alert record."
+        )
+        force_instruction = (
+            "FINAL ITERATION REACHED: You MUST return decision = 'CONCLUDE' now and synthesize the complete report from the evidence collected so far, noting any remaining gaps in evidence_gaps."
+            if force_conclude
+            else "Gather only the queries needed to diagnose the root cause cleanly, then set decision = 'CONCLUDE'."
+        )
+        prompt = INVESTIGATION_AGENT_PROMPT.format(
+            iteration=iteration,
+            max_iterations=max_iterations,
+            force_conclude_instruction=force_instruction,
+            project_id=project_id,
+            user_request=user_request,
+            alert_ref=alert_ref or "Resolve from user request / conversation / active report",
+            conversation_history=conversation_history,
+            active_report_context=active_report_context,
+            policy_text=policy_text,
+            schema_context=schema_context,
+            investigation_history=history_json,
+        )
 
         try:
             response = self.genai_client.models.generate_content(
@@ -436,229 +675,112 @@ SCHEMA CONTEXT:
                     temperature=0.0,
                 ),
             )
-            text = getattr(response, "text", "") or ""
-            cleaned = text.strip()
-            match = re.search(r"```(?:json)?\s*(.*?)\s*```", cleaned, re.DOTALL | re.IGNORECASE)
-            if match:
-                cleaned = match.group(1).strip()
-            return json.loads(cleaned)
+            parsed = self._parse_json_response(getattr(response, "text", "") or "")
+            if not isinstance(parsed, dict):
+                return {"_error": "Alert investigation failed: LLM returned non-JSON or malformed output."}
+            return parsed
         except Exception as exc:
-            logger.warning("Adaptive investigation planning failed: %s", sanitize_pii(str(exc)))
-            return {
-                "decision": "STOP",
-                "reason": "The LLM investigation planner could not produce a valid next step.",
-                "hypotheses": hypotheses,
-            }
+            safe_error = sanitize_pii(str(exc))
+            logger.warning("Generic investigation LLM step failed: %s", safe_error)
+            return {"_error": f"Alert investigation failed: {safe_error}"}
 
-    @staticmethod
-    def _fallback_plan(iteration: int, alert: Dict[str, Any]) -> Dict[str, Any]:
-        """Provide a conservative deterministic fallback when no LLM client is configured."""
-        project = get_config().gcp.project_id
-        gold = get_config().gcp.gold_dataset
-        campaign_id = str(alert.get("campaign_id") or "")
-        merchant_id = str(alert.get("merchant_id") or "")
-
-        if iteration == 1:
-            return {
-                "decision": "QUERY",
-                "purpose": "Establish campaign baseline performance",
-                "sql": f"SELECT * FROM `{project}.{gold}.gold_campaign_results` WHERE campaign_id = '{campaign_id}' LIMIT 100",
-                "row_limit": 100,
-                "hypotheses": [{"text": "Observed alert is confirmed by campaign-level performance.", "status": "UNVERIFIED", "rationale": "Requires direct baseline evidence."}],
-            }
-        if iteration == 2:
-            return {
-                "decision": "QUERY",
-                "purpose": "Establish merchant transaction and ticket profile",
-                "sql": f"SELECT * FROM `{project}.{gold}.gold_merchant_spend_profile` WHERE merchant_id = '{merchant_id}' LIMIT 100",
-                "row_limit": 100,
-                "hypotheses": [{"text": "Merchant ticket economics may explain the alert.", "status": "UNVERIFIED", "rationale": "Compare ticket size with campaign terms."}],
-            }
-        return {
-            "decision": "STOP",
-            "reason": "No LLM client is configured, so adaptive follow-up investigation is unavailable.",
-            "hypotheses": [],
-        }
-
-    def _synthesize_report(
+    def _build_report_from_llm_output(
         self,
-        alert: Dict[str, Any],
-        evidence: List[Dict[str, Any]],
+        final_decision: Dict[str, Any],
+        fallback_alert_id: Optional[str],
+        accumulated_evidence: List[Dict[str, Any]],
         queries: List[Dict[str, Any]],
         investigation_path: List[str],
-        hypotheses: List[Dict[str, Any]],
-        evidence_missing: Optional[List[str]] = None,
+        investigation_trace: List[Dict[str, Any]],
     ) -> Dict[str, Any]:
-        if not evidence:
-            summary = (
-                f"Alert {alert.get('alert_id')} could not be investigated because no verifiable evidence was returned."
-            )
-        else:
-            metric_name = alert.get("metric_name") or "the observed metric"
-            metric_value = alert.get("metric_value")
-            threshold = alert.get("threshold_value")
-            summary = (
-                f"Investigated alert {alert.get('alert_id')} for campaign {alert.get('campaign_id')}. "
-                f"The alert observed {metric_name}={metric_value} against threshold {threshold}. "
-                f"{len(evidence)} evidence records were collected across {len(queries)} governed query step(s)."
-            )
+        alert_id = final_decision.get("alert_id") or fallback_alert_id
+        campaign_id = final_decision.get("campaign_id")
+        merchant_id = final_decision.get("merchant_id")
 
-        findings = []
-        campaign_row = None
-        city_rows = []
-
-        for item in evidence:
-            if item.get("status") == "UNAVAILABLE":
-                continue
-            row = item.get("row")
-            if not isinstance(row, dict):
-                continue
-            if "campaign_id" in row:
-                if campaign_row is None:
-                    campaign_row = {}
-                campaign_row.update(row)
-            elif "merchant_id" in row and campaign_row is not None:
-                campaign_row.update(row)
-            if "customer_city" in row:
-                normalized_city_row = dict(row)
-                normalized_city_row.setdefault(
-                    "targeted_customer_count",
-                    row.get("send_count", row.get("count", 0)),
-                )
-                city_rows.append(normalized_city_row)
-
-        if campaign_row:
-            redeeming = campaign_row.get("redeeming_customer_count")
-            targeted = campaign_row.get("targeted_customer_count")
-            observed = campaign_row.get("redemption_rate_pct")
-            threshold_value = alert.get("threshold_value")
-            threshold_text = (
-                f" below the {float(threshold_value):.1f}% alert threshold"
-                if threshold_value is not None
-                else ""
-            )
-            findings.append({
-                "observation": (
-                    f"Campaign {campaign_row.get('campaign_id')} redeemed {redeeming} of "
-                    f"{targeted} targeted customers ({observed}%)" + threshold_text + "."
-                ),
-                "evidence": [f"offers_gold.gold_campaign_results:{campaign_row.get('campaign_id')}"],
-            })
-
-            min_spend = alert.get("min_spend")
-            median_spend = campaign_row.get("median_txn_amount")
-            if min_spend is not None and median_spend is not None:
-                try:
-                    median_value = float(median_spend)
-                    threshold_value = float(min_spend)
-                    if median_value < threshold_value:
-                        hypotheses.append({
-                            "text": "Minimum-spend friction may be reducing redemption eligibility.",
-                            "status": "SUPPORTED",
-                            "rationale": (
-                                f"Median ticket ₹{median_value:,.0f} is below the "
-                                f"₹{threshold_value:,.0f} campaign minimum spend."
-                            ),
-                        })
-                    else:
-                        hypotheses.append({
-                            "text": "Minimum-spend friction is not the primary supported explanation.",
-                            "status": "REFUTED",
-                            "rationale": (
-                                f"Median ticket ₹{median_value:,.0f} is not below the "
-                                f"₹{threshold_value:,.0f} campaign minimum spend."
-                            ),
-                        })
-                except (TypeError, ValueError):
-                    pass
-
-            median_spend = campaign_row.get("median_txn_amount") if campaign_row else None
-            avg_spend = campaign_row.get("avg_txn_amount")
-            if median_spend is not None or avg_spend is not None:
-                spend_parts = []
-                if median_spend is not None:
-                    spend_parts.append(f"median ticket ₹{float(median_spend):,.0f}")
-                if avg_spend is not None:
-                    spend_parts.append(f"average ticket ₹{float(avg_spend):,.0f}")
-                min_spend = alert.get("min_spend")
-                threshold_text = (
-                    f" against the campaign minimum spend of ₹{float(min_spend):,.0f}"
-                    if min_spend is not None
-                    else ""
-                )
+        raw_findings = final_decision.get("findings") or []
+        findings: List[Dict[str, Any]] = []
+        for item in raw_findings:
+            if isinstance(item, dict) and item.get("observation"):
                 findings.append({
-                    "observation": f"Merchant spend profile shows {' and '.join(spend_parts)}{threshold_text}.",
-                    "evidence": [f"offers_gold.gold_merchant_spend_profile:{alert.get('merchant_id') or campaign_row.get('merchant_id')}"],
+                    "observation": str(item["observation"]),
+                    "evidence": [str(ev) for ev in (item.get("evidence") or []) if ev],
                 })
+            elif isinstance(item, str) and item.strip():
+                findings.append({"observation": item.strip(), "evidence": []})
 
-        if city_rows:
-            city_summary = ", ".join(
-                f"{row.get('customer_city')} ({row.get('targeted_customer_count')} targeted)"
-                for row in city_rows
-                if row.get("customer_city") is not None
-            )
-            if city_summary:
-                findings.append({
-                    "observation": f"Observed audience city distribution: {city_summary}.",
-                    "evidence": ["offers_silver.offer_sends"],
-                })
+        unique_hypotheses: Dict[str, Dict[str, Any]] = {}
+        for hypothesis in final_decision.get("hypotheses") or []:
+            if not isinstance(hypothesis, dict):
+                continue
+            text = str(hypothesis.get("text") or "").strip()
+            normalized = " ".join(text.lower().split())
+            if text and normalized not in unique_hypotheses:
+                unique_hypotheses[normalized] = {
+                    "text": text,
+                    "status": str(hypothesis.get("status") or "UNVERIFIED").upper(),
+                    "rationale": str(hypothesis.get("rationale") or ""),
+                }
+        hypotheses = list(unique_hypotheses.values())
 
-            city_count = sum(int(row.get("targeted_customer_count") or 0) for row in city_rows)
-            targeted_count = int(campaign_row.get("targeted_customer_count") or 0) if campaign_row else 0
-            if targeted_count > 0 and city_count < targeted_count:
-                missing_count = targeted_count - city_count
-                hypotheses.append({
-                    "text": "Geographic audience mismatch may be contributing to low redemption.",
-                    "status": "UNVERIFIED",
-                    "rationale": (
-                        f"City evidence covers {city_count} of {targeted_count} targeted customers; "
-                        f"{missing_count} customers are not represented in the city breakdown."
-                    ),
-                })
+        recommendations = [
+            dict(item)
+            for item in (final_decision.get("recommendations") or [])
+            if isinstance(item, dict)
+        ]
 
-        if not hypotheses:
-            hypotheses = [{
-                "text": "Low redemption has not yet been attributed to a specific root cause.",
-                "status": "UNVERIFIED",
-                "rationale": "The evidence collected is insufficient for a definitive root-cause conclusion.",
-            }]
+        proposal = self._validate_llm_proposal(
+            final_decision.get("proposal")
+            or {
+                "type": "INVESTIGATE",
+                "rationale": "Generic evidence review completed; human review is required.",
+            }
+        )
 
-        queried_text = " ".join(
-            f"{query.get('purpose', '')} {' '.join(query.get('tables_accessed', []))}"
-            for query in queries
-        ).lower()
-        missing_evidence = []
-
-        if evidence_missing:
-            missing_evidence.extend(str(item).strip() for item in evidence_missing if str(item).strip())
-
-        if not (campaign_row and campaign_row.get("delivered_customer_count") is not None):
-            missing_evidence.append("Conversion and delivery-success evidence")
-        if "customer_reviews" not in queried_text:
-            missing_evidence.append("Customer review or sentiment evidence")
-        if "merchant_feedback" not in queried_text:
-            missing_evidence.append("Merchant operational-disruption evidence")
-
-        missing_evidence = list(dict.fromkeys(missing_evidence))
+        evidence_gaps = [
+            str(gap).strip()
+            for gap in (final_decision.get("evidence_gaps") or final_decision.get("evidence_missing") or [])
+            if str(gap).strip()
+        ]
+        evidence_gaps = list(dict.fromkeys(evidence_gaps))
 
         limitations = {
-            "missing_evidence": missing_evidence,
-            "root_cause_status": "NOT_ENOUGH_EVIDENCE" if missing_evidence else "EVIDENCE_COVERAGE_SUBSTANTIAL",
+            "missing_evidence": evidence_gaps,
+            "root_cause_status": "NOT_ENOUGH_EVIDENCE" if evidence_gaps else "EVIDENCE_COVERAGE_SUBSTANTIAL",
             "summary": (
-                "Not enough evidence: " + "; ".join(missing_evidence) + " were not investigated."
-                if missing_evidence
-                else "No major evidence category was identified as missing by the governed investigation."
+                "Evidence gaps: " + "; ".join(evidence_gaps)
+                if evidence_gaps
+                else "All relevant evidence categories for this investigation were examined."
             ),
         }
 
+        summary = str(final_decision.get("summary") or "").strip()
+        if not summary:
+            summary = str(final_decision.get("root_cause") or "Alert investigation completed.")
+
         return {
-            "status": "COMPLETE" if evidence else "INCONCLUSIVE",
+            "success": True,
+            "alert_id": alert_id,
+            "campaign_id": campaign_id,
+            "merchant_id": merchant_id,
+            "status": "COMPLETE" if queries else "INCONCLUSIVE",
             "summary": summary,
+            "root_cause": final_decision.get("root_cause"),
             "findings": findings,
             "hypotheses": hypotheses,
             "limitations": limitations,
-            "recommendations": [],
-            "proposal": {"type": "INVESTIGATE", "rationale": "Adaptive evidence review completed; human review is required before operational action."},
+            "recommendations": recommendations,
+            "proposal": proposal,
+            "evidence": accumulated_evidence,
+            "queries": queries,
+            "queries_executed": queries,
+            "investigation_path": investigation_path,
+            "investigation_trace": investigation_trace,
+            "tables_accessed": sorted({
+                table
+                for query in queries
+                for table in query.get("tables_accessed", [])
+            }),
+            "final_decision": final_decision,
             "human_approval_required": True,
             "simulation_type": None,
             "future_incremental_spend": None,
