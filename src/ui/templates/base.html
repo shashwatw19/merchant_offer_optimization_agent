@@ -129,7 +129,7 @@
       const section = document.createElement('div');
       section.style.background = '#ffffff';
       section.style.border = '1px solid #e2e8f0';
-      section.style.borderLeft = '3px solid ' + (accentColor || '#2563eb');
+      // section.style.borderLeft = '3px solid ' 
       section.style.borderRadius = '6px';
       section.style.padding = '8px 10px';
       section.style.marginTop = '8px';
@@ -232,9 +232,9 @@
           li.textContent = obs;
           if (item && Array.isArray(item.evidence) && item.evidence.length) {
             const evDiv = document.createElement('div');
-            evDiv.style.fontSize = '10.5px';
-            evDiv.style.color = '#64748b';
-            evDiv.style.marginTop = '2px';
+            evDiv.style.fontSize = '11px';
+            evDiv.style.color = '#475569';
+            evDiv.style.marginTop = '2.5px';
             evDiv.textContent = 'Evidence: ' + item.evidence.join(', ');
             li.appendChild(evDiv);
           }
@@ -359,7 +359,7 @@
       const queries = Array.isArray(inv.queries_executed) ? inv.queries_executed : [];
       if (trace.length || queries.length) {
         const details = document.createElement('details');
-        details.open = true;
+        details.open = false;
         details.style.marginTop = '10px';
         details.style.borderTop = '1px dashed #cbd5e1';
         details.style.paddingTop = '8px';

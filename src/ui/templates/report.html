@@ -3,6 +3,37 @@
 {% block title %}Investigation report · {{ report.alert_id }} · Merchant Offer Agent{% endblock %}
 
 {% block content %}
+  <style>
+    .hyp-badge-supported,
+    .hyp-badge-refuted,
+    .hyp-badge-other {
+      flex-shrink: 0;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+    .hyp-badge-supported {
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #86efac;
+    }
+    .hyp-badge-refuted {
+      background: #fee2e2;
+      color: #991b1b;
+      border: 1px solid #fca5a5;
+    }
+    .hyp-badge-other {
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #fcd34d;
+    }
+    .findings-table tbody tr:nth-child(even) {
+      background: #f8fafc;
+    }
+  </style>
   <div class="report-navigation">
     <a class="back-link" href="/">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="vertical-align:-2px;">
@@ -34,7 +65,6 @@
     <div>
       <p class="eyebrow">Investigation report · {{ report.alert_id }}</p>
       <h1>Campaign {{ report.campaign_id }}</h1>
-      <p class="subheading">{{ report.summary or "Investigation completed without a summary." }}</p>
       
       <!-- Rule Number and Rule Description -->
       <div class="rule-banner-pill">
@@ -55,9 +85,10 @@
   <!-- Section quick-nav -->
   <nav class="report-section-nav" aria-label="Jump to section">
     <span class="section-nav-label">Jump to:</span>
-    <a class="section-nav-link" href="#section-campaign">A. Campaign</a>
-    <a class="section-nav-link" href="#section-terms">B. Terms</a>
-    <a class="section-nav-link" href="#section-findings">C. Findings</a>
+    <a class="section-nav-link" href="#section-summary">1. Summary</a>
+    <a class="section-nav-link" href="#section-trends">2. Weekly Trend</a>
+    <a class="section-nav-link" href="#section-evidence">3. Evidence</a>
+    <a class="section-nav-link" href="#section-recommendation">4. Recommendation</a>
   </nav>
 
   <div class="notice notice-advisory" role="alert">
@@ -71,346 +102,342 @@
     <span><strong>Human review required.</strong> This report is advisory only. No campaign changes or alert status updates were made. All recommendations require human approval prior to deployment.</span>
   </div>
 
+  {% set actual_min_spend = (campaign_terms.get('min_spend') if campaign_terms and campaign_terms.get('min_spend') is not none else 2000.0)|float %}
+  {% set prop_min_spend = report.proposal.get('min_spend') if (report.proposal and report.proposal.get('min_spend') is not none) else none %}
+  {% set actual_cashback = (campaign_terms.get('cashback_pct') if campaign_terms and campaign_terms.get('cashback_pct') is not none else 10.0)|float %}
+  {% set prop_cashback = (report.proposal.get('cashback_pct') if (report.proposal and report.proposal.get('cashback_pct') is not none) else actual_cashback)|float %}
+  {% set actual_cap = (campaign_terms.get('cashback_cap') if campaign_terms and campaign_terms.get('cashback_cap') is not none else 200.0)|float %}
+  {% set prop_cap = (report.proposal.get('cashback_cap') if (report.proposal and report.proposal.get('cashback_cap') is not none) else actual_cap)|float %}
+  {% set actual_budget = (campaign_terms.get('budget') if campaign_terms and campaign_terms.get('budget') is not none else 40000.0)|float %}
+
   <!-- =========================================================
-       SECTION A: CAMPAIGN INFORMATION
+       1. SUMMARY
        ========================================================= -->
-  <section class="report-section" id="section-campaign">
+  <section class="report-section" id="section-summary">
     <div class="section-header">
-      <h2>A. Campaign Information</h2>
+      <h2>1. Summary</h2>
     </div>
 
     <article class="report-card">
-      <div class="campaign-identity-bar">
-        <div>
-          <span class="eyebrow">Merchant Entity</span>
-          <h3>
-            {% if alert and alert.merchant_name %}
-              {{ alert.merchant_name }} <span class="muted font-mono" style="font-size: 0.85em; font-weight: normal;">({{ alert.merchant_id }})</span>
-            {% elif campaign_terms and campaign_terms.get('merchant_id') %}
-              {{ campaign_terms.get('merchant_id') }}
-            {% elif alert and alert.merchant_id %}
-              {{ alert.merchant_id }}
-            {% else %}
-              M001
-            {% endif %}
-          </h3>
+      <div style="display: flex; flex-direction: column; gap: 12px; line-height: 1.55;">
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #1d4ed8; margin-bottom: 4px;">Executive Summary</div>
+          <div style="color: #0f172a;">
+            {{ report.summary or "Investigation completed across merchant transactions, customer reviews, communication delivery logs, and category peer baselines." }}
+          </div>
         </div>
-        <div>
-          <span class="eyebrow">Campaign Objective</span>
-          <p class="meta-value">{{ (campaign_terms.get('objective') if campaign_terms else none) or "ACQUIRE_NEW" }}</p>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px;">
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px;">
+            <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #1d4ed8; margin-bottom: 6px;">Merchant &amp; Campaign</div>
+          <ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: #0f172a;">
+            <li>
+              <strong>Merchant:</strong>
+              {% if alert and alert.merchant_name %}
+                {{ alert.merchant_name }} (<code>{{ alert.merchant_id }}</code>)
+              {% elif campaign_terms and campaign_terms.get('merchant_id') %}
+                <code>{{ campaign_terms.get('merchant_id') }}</code>
+              {% elif alert and alert.merchant_id %}
+                <code>{{ alert.merchant_id }}</code>
+              {% else %}
+                <code>{{ report.merchant_id or "M001" }}</code>
+              {% endif %}
+            </li>
+            <li><strong>Campaign:</strong> <code>{{ report.campaign_id }}</code></li>
+            <li><strong>Objective:</strong> {{ (campaign_terms.get('objective') if campaign_terms else none) or "ACQUIRE_NEW" }}</li>
+            <li><strong>Status:</strong> {{ (campaign_terms.get('status') if campaign_terms else none) or "ACTIVE" }}</li>
+            <li><strong>Funding:</strong> {{ ((campaign_terms.get('funding_type') if campaign_terms else none) or "MERCHANT_FUNDED") | capitalize }}</li>
+          </ul>
         </div>
-        <div>
-          <span class="eyebrow">Campaign Status</span>
-          <span class="status-badge status-active">{{ (campaign_terms.get('status') if campaign_terms else none) or "ACTIVE" }}</span>
-        </div>
-        <div>
-          <span class="eyebrow">Funding Model</span>
-          <p class="meta-value">{{ ((campaign_terms.get('funding_type') if campaign_terms else none) or "MERCHANT_FUNDED") | capitalize }}</p>
-
-        </div>
-      </div>
-
-      <div class="divider"></div>
-
-      <h3 class="card-subtitle">Original Terms &amp; Conditions</h3>
-      <dl class="metric-grid campaign-info-grid">
-        <div>
-          <dt>Minimum Transaction Spend</dt>
-          <dd class="font-mono">
-            {% if campaign_terms and campaign_terms.get('min_spend') is not none %}
-              ₹{{ "{:,.2f}".format(campaign_terms.get('min_spend')|float) }}
-            {% else %}
-              ₹2,000.00
-            {% endif %}
-          </dd>
-        </div>
-        <div>
-          <dt>Cashback / Discount Rate</dt>
-          <dd class="font-mono">
-            {% if campaign_terms and campaign_terms.get('cashback_pct') is not none %}
-              {{ campaign_terms.get('cashback_pct') }}%
-            {% else %}
-              10.0%
-            {% endif %}
-          </dd>
-        </div>
-        <div>
-          <dt>Cashback Cap (per txn)</dt>
-          <dd class="font-mono">
-            {% if campaign_terms and campaign_terms.get('cashback_cap') is not none %}
-              ₹{{ "{:,.2f}".format(campaign_terms.get('cashback_cap')|float) }}
-            {% else %}
-              ₹200.00
-            {% endif %}
-          </dd>
-        </div>
-        <div>
-          <dt>Total Campaign Budget</dt>
-          <dd class="font-mono">
-            {% if campaign_terms and campaign_terms.get('budget') is not none %}
-              ₹{{ "{:,.2f}".format(campaign_terms.get('budget')|float) }}
-            {% else %}
-              ₹40,000.00
-            {% endif %}
-          </dd>
-        </div>
-        <div>
-          <dt>Max Redemptions / Customer</dt>
-          <dd>
-            {% if campaign_terms and campaign_terms.get('max_redemptions_per_customer') is not none %}
-              {{ campaign_terms.get('max_redemptions_per_customer') }} 
-            {% else %}
-              1 
-            {% endif %}
-          </dd>
-        </div>
-        <div>
-          <dt>Campaign Target Window</dt>
-          <dd class="font-mono">
-            {% if campaign_terms and campaign_terms.get('start_date') and campaign_terms.get('end_date') %}
-              {{ campaign_terms.get('start_date') }} to {{ campaign_terms.get('end_date') }}
-            {% elif timeline and timeline.start_date and timeline.end_date %}
-              {{ timeline.start_date }} to {{ timeline.end_date }}
-            {% else %}
-              Active Cycle
-            {% endif %}
-          </dd>
-        </div>
-      </dl>
-    </article>
-  </section>
-
-  <!-- =========================================================
-       SECTION B: ACTUAL CAMPAIGN TERMS VS. AGENT'S PROPOSED TERMS
-       ========================================================= -->
-  <section class="report-section" id="section-terms">
-    <div class="section-header">
-      <h2>B. Actual Campaign Terms vs. Agent's Proposed Terms</h2>
-    </div>
-
-    <div class="report-card comparison-card">
-      <div class="table-responsive">
-        <table class="terms-comparison-table">
-          <thead>
-            <tr>
-              <th>Campaign Parameter</th>
-              <th>Actual Campaign Terms (Merchant)</th>
-              <th>Agent's Proposed Terms</th>
-              <th>Parameter Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            <!-- Minimum Transaction Value / Spend Threshold -->
-            {% set actual_min_spend = (campaign_terms.get('min_spend') if campaign_terms and campaign_terms.get('min_spend') is not none else 2000.0)|float %}
-            {% set prop_min_spend = report.proposal.get('min_spend') if (report.proposal and report.proposal.get('min_spend') is not none) else none %}
-            {% set min_spend_changed = (prop_min_spend is not none and prop_min_spend|float != actual_min_spend) %}
-            <tr class="{{ 'diff-highlight' if min_spend_changed else '' }}">
-              <td class="param-name">
-                <strong>Minimum Transaction Value</strong>
-                <span class="param-hint">Threshold required to qualify for cashback reward</span>
-              </td>
-              <td class="font-mono">₹{{ "{:,.2f}".format(actual_min_spend) }}</td>
-              <td class="font-mono proposed-val">
-                {% if prop_min_spend is not none %}
-                  ₹{{ "{:,.2f}".format(prop_min_spend|float) }}
-                {% else %}
-                  <span class="muted">Maintained (₹{{ "{:,.2f}".format(actual_min_spend) }})</span>
-                {% endif %}
-              </td>
-              <td>
-                {% if min_spend_changed %}
-                  <span class="badge-changed">Changed (₹{{ "{:,.0f}".format(actual_min_spend) }} → ₹{{ "{:,.0f}".format(prop_min_spend|float) }})</span>
-                {% else %}
-                  <span class="badge-unchanged">Unchanged</span>
-                {% endif %}
-              </td>
-            </tr>
-
-            <!-- Discount / Cashback Rate -->
-            {% set actual_cashback = (campaign_terms.get('cashback_pct') if campaign_terms and campaign_terms.get('cashback_pct') is not none else 10.0)|float %}
-            {% set prop_cashback = (report.proposal.get('cashback_pct') if (report.proposal and report.proposal.get('cashback_pct') is not none) else actual_cashback)|float %}
-            <tr>
-              <td class="param-name">
-                <strong>Discount / Cashback Rate</strong>
-                <span class="param-hint">Percentage of transaction refunded to cardholder</span>
-              </td>
-              <td class="font-mono">{{ actual_cashback }}%</td>
-              <td class="font-mono proposed-val">{{ prop_cashback }}%</td>
-              <td>
-                {% if prop_cashback != actual_cashback %}
-                  <span class="badge-changed">Changed ({{ prop_cashback }}%)</span>
-                {% else %}
-                  <span class="badge-unchanged">Policy Fixed</span>
-                {% endif %}
-              </td>
-            </tr>
-
-            <!-- Maximum Discount / Cashback Cap -->
-            {% set actual_cap = (campaign_terms.get('cashback_cap') if campaign_terms and campaign_terms.get('cashback_cap') is not none else 200.0)|float %}
-            {% set prop_cap = (report.proposal.get('cashback_cap') if (report.proposal and report.proposal.get('cashback_cap') is not none) else actual_cap)|float %}
-            <tr>
-              <td class="param-name">
-                <strong>Maximum Discount (Cashback Cap)</strong>
-                <span class="param-hint">Upper limit on cashback awarded per single transaction</span>
-              </td>
-              <td class="font-mono">₹{{ "{:,.2f}".format(actual_cap) }}</td>
-              <td class="font-mono proposed-val">₹{{ "{:,.2f}".format(prop_cap) }}</td>
-              <td>
-                {% if prop_cap != actual_cap %}
-                  <span class="badge-changed">Changed (₹{{ "{:,.0f}".format(prop_cap) }})</span>
-                {% else %}
-                  <span class="badge-unchanged">Policy Fixed</span>
-                {% endif %}
-              </td>
-            </tr>
-            <!-- Budget Allocation & Safety -->
-            {% set actual_budget = (campaign_terms.get('budget') if campaign_terms and campaign_terms.get('budget') is not none else 40000.0)|float %}
-            <tr>
-              <td class="param-name">
-                <strong>Budget Ceiling Compliance</strong>
-                <span class="param-hint">Retrospective replay check against total merchant allocation</span>
-              </td>
-              <td class="font-mono">₹{{ "{:,.2f}".format(actual_budget) }} ceiling</td>
-              <td class="proposed-val font-mono">Replay within ₹{{ "{:,.2f}".format(actual_budget) }}</td>
-              <td>
-                <span class="badge-verified">Verified Budget-Safe</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- Strategic Reasoning Callout -->
-      <div class="rationale-callout">
-        <div class="rationale-icon">💡</div>
-        <div>
-          <h4>Agent Reasoning &amp; Strategic Rationale</h4>
-          <p>
-            {% if report.proposal and report.proposal.get('rationale') %}
-              {{ report.proposal.get('rationale') }}
-            {% else %}
-              The agent analyzed customer ticket size distributions and determined that aligning the minimum spend threshold eliminates customer friction without exceeding the allocated campaign budget ceiling.
-            {% endif %}
-          </p>
-          <div class="guardrail-footnote">
-            <strong>Policy Guardrail:</strong> Simulation is retrospective historical replay. No future incremental uplift or speculative consumer elasticity is claimed.
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #1d4ed8; margin-bottom: 6px;">Current Offer Terms &amp; Window</div>
+          <ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: #0f172a;">
+            <li><strong>Minimum Spend:</strong> ₹{{ "{:,.2f}".format(actual_min_spend) }}</li>
+            <li><strong>Cashback Rate:</strong> {{ actual_cashback }}% (cap <strong>₹{{ "{:,.2f}".format(actual_cap) }}</strong> per transaction)</li>
+            <li><strong>Total Campaign Budget:</strong> ₹{{ "{:,.2f}".format(actual_budget) }}</li>
+            <li><strong>Max Redemptions per Customer:</strong> {{ (campaign_terms.get('max_redemptions_per_customer') if campaign_terms and campaign_terms.get('max_redemptions_per_customer') is not none else 1) }}</li>
+            <li>
+              <strong>Campaign Window:</strong>
+              {% if campaign_terms and campaign_terms.get('start_date') and campaign_terms.get('end_date') %}
+                {{ campaign_terms.get('start_date') }} to {{ campaign_terms.get('end_date') }}
+              {% elif timeline and timeline.start_date and timeline.end_date %}
+                {{ timeline.start_date }} to {{ timeline.end_date }}
+              {% else %}
+                Active Cycle
+              {% endif %}
+            </li>
+          </ul>
           </div>
         </div>
       </div>
-    </div>
+    </article>
   </section>
 
   <!-- =========================================================
-       SECTION C: INVESTIGATION FINDINGS
+       2. WEEKLY REDEMPTION TREND
        ========================================================= -->
-  <section class="report-section" id="section-findings">
+  <section class="report-section" id="section-trends">
     <div class="section-header">
-      <h2>C. Investigation Findings</h2>
+      <h2>2. Weekly Redemption Trend</h2>
     </div>
 
-    <!-- 1. Investigation Summary -->
     <article class="report-card mb-4">
-      <h3 class="card-subtitle">Executive Summary</h3>
-      <p class="summary-paragraph">
-        {{ report.summary or "Investigation completed across merchant transactions, customer reviews, communication delivery logs, and category peer baselines." }}
-      </p>
+      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px;">
+        <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #1d4ed8; margin-bottom: 8px;">Weekly Redemption Rate (%)</div>
+        {% if weekly_redemption and weekly_redemption|length > 0 %}
+          <div style="position: relative; height: 240px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px;">
+            <canvas id="weekly-redemption-chart"></canvas>
+          </div>
+        {% else %}
+          <p class="muted" style="margin: 0;">No weekly redemption data available for this campaign.</p>
+        {% endif %}
+      </div>
     </article>
+  </section>
 
-     <article class="report-card mb-4">
-      <h3 class="card-subtitle">Key Findings &amp; Verifiable Evidence</h3>
-      {% if report.findings %}
-        <div class="findings-list">
-          {% for finding in report.findings %}
-            <div class="finding-block">
-              <p class="finding-text">{{ finding.observation }}</p>
-              {% if finding.evidence %}
-                <div class="evidence-box">
-                  <span class="evidence-label">Supporting Evidence Sources:</span>
-                  <ul class="evidence-inline-list">
-                    {% for ev in finding.evidence %}
-                      <li><code>{{ ev }}</code></li>
-                    {% endfor %}
-                  </ul>
+  <!-- =========================================================
+       3. EVIDENCE
+       ========================================================= -->
+  <section class="report-section" id="section-evidence">
+    <div class="section-header">
+      <h2>3. Evidence</h2>
+    </div>
+
+    <article class="report-card mb-4">
+      <div style="display: flex; flex-direction: column; gap: 12px; line-height: 1.55;">
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #1d4ed8; margin-bottom: 8px;">Verified Findings &amp; Supporting Sources</div>
+          {% if report.findings %}
+            <div class="table-responsive" style="overflow-x: hidden;">
+              <table class="terms-comparison-table findings-table" style="width: 100%; table-layout: fixed; border-collapse: collapse; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px;">
+                <thead>
+                  <tr style="background: #f1f5f9; border-bottom: 1px solid #cbd5e1;">
+                    <th style="width: 40px; text-align: center; padding: 9px 6px; color: #475569;">#</th>
+                    <th style="width: 60%; padding: 9px 12px; color: #475569;">Finding</th>
+                    <th style="padding: 9px 12px; color: #475569;">Supporting Sources</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for finding in report.findings %}
+                    <tr style="border-top: 1px solid #e2e8f0;">
+                      <td style="vertical-align: top; text-align: center; padding: 10px 6px; color: #64748b; font-weight: 600;">{{ loop.index }}</td>
+                      <td style="vertical-align: top; padding: 10px 12px; color: #0f172a; line-height: 1.5; overflow-wrap: anywhere;">{{ finding.observation }}</td>
+                      <td style="vertical-align: top; padding: 10px 12px; overflow-wrap: anywhere;">
+                        {% if finding.evidence %}
+                          <ul style="margin: 0; padding-left: 0; display: flex; flex-direction: column; gap: 5px; list-style: none;">
+                            {% for ev in finding.evidence %}
+                              <li style="background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; padding: 3px 8px; border-radius: 6px; font-size: 11.5px; font-family: var(--mono); overflow-wrap: anywhere;">{{ ev }}</li>
+                            {% endfor %}
+                          </ul>
+                        {% else %}
+                          <span class="muted">—</span>
+                        {% endif %}
+                      </td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% else %}
+            <p class="muted" style="margin: 0;">No specific findings were recorded in this report.</p>
+          {% endif %}
+        </div>
+
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #1d4ed8; margin-bottom: 10px;">Root Cause Hypotheses</div>
+          {% if report.hypotheses %}
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px;">
+              {% for hypothesis in report.hypotheses %}
+                {% set hyp_status = (hypothesis.status or '') | upper %}
+                {% if hyp_status in ['SUPPORTED', 'CONFIRMED'] %}
+                  {% set hyp_badge_class = 'hyp-badge-supported' %}
+                {% elif hyp_status in ['REFUTED', 'REJECTED'] %}
+                  {% set hyp_badge_class = 'hyp-badge-refuted' %}
+                {% else %}
+                  {% set hyp_badge_class = 'hyp-badge-other' %}
+                {% endif %}
+                <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 14px;">
+                  <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;">
+                    <strong style="color: #0f172a; line-height: 1.45;">{{ hypothesis.text }}</strong>
+                    <span class="status-badge status-{{ hypothesis.status|lower }} {{ hyp_badge_class }}">{{ hypothesis.status }}</span>
+                  </div>
+                  {% if hypothesis.rationale %}
+                    <ul style="margin: 6px 0 0 0; padding-left: 18px; color: #475569; font-size: 0.92em; line-height: 1.5;">
+                      <li>{{ hypothesis.rationale }}</li>
+                    </ul>
+                  {% endif %}
                 </div>
-              {% endif %}
+              {% endfor %}
             </div>
-          {% endfor %}
+          {% else %}
+            <p class="muted" style="margin: 0;">No explicit diagnostic hypotheses were formulated for this investigation.</p>
+          {% endif %}
         </div>
-      {% else %}
-        <p class="muted">No specific findings were recorded in this report.</p>
-      {% endif %}
+      </div>
     </article>
+  </section>
 
-    <!-- 2. Issues / Opportunities Identified -->
-    <article class="report-card mb-4">
-      <h3 class="card-subtitle">Root Cause Hypotheses &amp; Diagnostic Evaluation</h3>
-      {% if report.hypotheses %}
-        <div class="hypothesis-grid">
-          {% for hypothesis in report.hypotheses %}
-            <div class="hypothesis-item">
-              <div class="hypothesis-header">
-                <strong>{{ hypothesis.text }}</strong>
-                <span class="status-badge status-{{ hypothesis.status|lower }}">{{ hypothesis.status }}</span>
-              </div>
-              {% if hypothesis.rationale %}
-                <p class="hypothesis-rationale">{{ hypothesis.rationale }}</p>
-              {% endif %}
-            </div>
-          {% endfor %}
-        </div>
-      {% else %}
-        <p class="muted">No explicit diagnostic hypotheses were formulated for this investigation.</p>
-      {% endif %}
-    </article>
+  <!-- =========================================================
+       4. RECOMMENDATION
+       ========================================================= -->
+  <section class="report-section" id="section-recommendation">
+    <div class="section-header">
+      <h2>4. Recommendation</h2>
+    </div>
 
-    <!-- 4. Strategic Multi-Action Recommendations Array -->
-    <article class="report-card recommendation-card">
-      <div class="recommendation-header">
+    <article class="report-card">
+      <div class="recommendation-header" style="margin-bottom: 14px;">
         <div>
-          <span class="eyebrow">Strategic Multi-Action Recommendations</span>
-          <h3 class="recommendation-type">Action Strategy: {{ (report.proposal.get('type') if report.proposal else "MONITOR") }}</h3>
+          <span class="eyebrow">Recommended Action Plan</span>
+          <h3 class="recommendation-type">Strategy: {{ (report.proposal.get('type') if report.proposal else "MONITOR") }}</h3>
         </div>
         <span class="approval-pill">
           {{ "Approval Required" if report.human_approval_required else "Autonomous Execution" }}
         </span>
       </div>
 
-      {% if report.recommendations and report.recommendations|length > 0 %}
-        <div class="recommendations-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-top: 16px;">
-          {% for act in report.recommendations %}
-            <div class="rec-action-box" style="background: #ffffff; border: 1px solid var(--line); border-left: 4px solid var(--primary); border-radius: 8px; padding: 14px 16px;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <span class="status-pill status-pill-complete" style="font-size: 11px; font-weight: 700;">{{ act.action_type }}</span>
-                <span style="font-size: 10.5px; font-weight: 600; color: var(--muted); text-transform: uppercase;">{{ act.priority }} PRIORITY</span>
-              </div>
-              <p style="font-size: 13px; font-weight: 600; color: var(--ink); margin-bottom: 6px;">{{ act.expected_impact or act.action_type }}</p>
-              <p style="font-size: 12px; color: var(--muted); margin-bottom: 8px;">{{ act.rationale }}</p>
-              {% if act.parameter_changes %}
-                <!-- <div style="background: var(--bg); padding: 6px 10px; border-radius: 6px; font-family: var(--mono); font-size: 11.5px; color: #0369a1;">
-                  {% for k, v in act.parameter_changes.items() %}
-                    <span>{{ k }}: <strong>{{ v }}</strong>{% if not loop.last %} · {% endif %}</span>
-                  {% endfor %}
-                </div> -->
-              {% endif %}
-            </div>
-          {% endfor %}
+      <div style="display: flex; flex-direction: column; gap: 12px; line-height: 1.55;">
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #1d4ed8; margin-bottom: 4px;">Rationale</div>
+          <div style="color: #0f172a;">
+            {% if report.proposal and report.proposal.get('rationale') %}
+              {{ report.proposal.get('rationale') }}
+            {% else %}
+              Align campaign parameters with merchant ticket size distributions while staying within the allocated budget ceiling.
+            {% endif %}
+          </div>
         </div>
-      {% else %}
-        <p class="recommendation-desc">
-          {% if report.proposal and report.proposal.get('type') == "TEST" %}
-            Conduct a controlled threshold pilot at ₹{{ "{:,.0f}".format(report.proposal.get('min_spend')|float) if report.proposal.get('min_spend') else "1,500" }} against the targeted customer cohort. Retrospective transaction replay confirmed budget safety and expanded qualifying customer coverage.
-          {% elif report.proposal and report.proposal.get('type') == "MONITOR" %}
-            Maintain existing parameters without modification. Continue monitoring redemption velocity and audience engagement over the next cycle.
-          {% elif report.proposal and report.proposal.get('type') == "KEEP" %}
-            Keep current merchant campaign configuration unchanged. Performance aligns with benchmark expectations given ticket distributions.
+
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #1d4ed8; margin-bottom: 8px;">Proposed Parameter Changes</div>
+          <div class="table-responsive">
+            <table class="terms-comparison-table" style="width: 100%; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px;">
+              <thead>
+                <tr>
+                  <th>Parameter</th>
+                  <th>Current</th>
+                  <th>Proposed</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Minimum Spend</strong></td>
+                  <td class="font-mono">₹{{ "{:,.2f}".format(actual_min_spend) }}</td>
+                  <td class="font-mono">
+                    {% if prop_min_spend is not none %}
+                      <strong>₹{{ "{:,.2f}".format(prop_min_spend|float) }}</strong>
+                    {% else %}
+                      <span class="muted">₹{{ "{:,.2f}".format(actual_min_spend) }}</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    {% if prop_min_spend is not none and prop_min_spend|float != actual_min_spend %}
+                      <span class="badge-changed">Changed</span>
+                    {% else %}
+                      <span class="badge-unchanged">Unchanged</span>
+                    {% endif %}
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Cashback Rate</strong></td>
+                  <td class="font-mono">{{ actual_cashback }}%</td>
+                  <td class="font-mono"><strong>{{ prop_cashback }}%</strong></td>
+                  <td>
+                    {% if prop_cashback != actual_cashback %}
+                      <span class="badge-changed">Changed</span>
+                    {% else %}
+                      <span class="badge-unchanged">Policy Fixed</span>
+                    {% endif %}
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Cashback Cap (per txn)</strong></td>
+                  <td class="font-mono">₹{{ "{:,.2f}".format(actual_cap) }}</td>
+                  <td class="font-mono"><strong>₹{{ "{:,.2f}".format(prop_cap) }}</strong></td>
+                  <td>
+                    {% if prop_cap != actual_cap %}
+                      <span class="badge-changed">Changed</span>
+                    {% else %}
+                      <span class="badge-unchanged">Policy Fixed</span>
+                    {% endif %}
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Budget Safety</strong></td>
+                  <td class="font-mono">₹{{ "{:,.2f}".format(actual_budget) }} ceiling</td>
+                  <td class="font-mono">Within ₹{{ "{:,.2f}".format(actual_budget) }}</td>
+                  <td><span class="badge-verified">Verified Budget-Safe</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #1d4ed8; margin-bottom: 10px;">Action Steps</div>
+          {% if report.recommendations and report.recommendations|length > 0 %}
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px;">
+              {% for act in report.recommendations %}
+                <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 14px;">
+                  <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;">
+                    <strong style="color: #0f172a; line-height: 1.45;">{{ act.action_type }}</strong>
+                    <span style="flex-shrink: 0; background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;text-transform:uppercase;white-space:nowrap;">{{ act.priority }} priority</span>
+                  </div>
+                  {% if act.expected_impact %}
+                    <ul style="margin: 6px 0 0 0; padding-left: 18px; color: #475569; font-size: 0.92em; line-height: 1.5;">
+                      <li><strong>Impact:</strong> {{ act.expected_impact }}</li>
+                    </ul>
+                  {% endif %}
+                  {% if act.rationale %}
+                    <details style="margin-top: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 10px;">
+                      <summary style="cursor: pointer; font-weight: 600; color: #1d4ed8; font-size: 0.9em; user-select: none;">View Rationale</summary>
+                      <p style="margin: 6px 0 0 0; color: #475569; font-size: 0.9em; line-height: 1.5;">{{ act.rationale }}</p>
+                    </details>
+                  {% endif %}
+                </div>
+              {% endfor %}
+            </div>
           {% else %}
-            Operational review recommended. Refer to strategic rationale and supporting evidence before making campaign parameter adjustments.
+            <ul style="margin: 0; padding-left: 18px; color: #0f172a;">
+              <li>
+                {% if report.proposal and report.proposal.get('type') == "TEST" %}
+                  Run a controlled pilot at ₹{{ "{:,.0f}".format(report.proposal.get('min_spend')|float) if report.proposal.get('min_spend') else "1,500" }} for the targeted cohort.
+                {% elif report.proposal and report.proposal.get('type') == "MONITOR" %}
+                  Keep current parameters and continue monitoring redemption velocity.
+                {% elif report.proposal and report.proposal.get('type') == "KEEP" %}
+                  Keep current campaign configuration unchanged.
+                {% else %}
+                  Review evidence before making campaign parameter changes.
+                {% endif %}
+              </li>
+            </ul>
           {% endif %}
-        </p>
-      {% endif %}
+        </div>
+      </div>
     </article>
   </section>
 
+  <script id="active-report-context" type="application/json">{{ {
+    "alert_id": report.get("alert_id"),
+    "campaign_id": report.get("campaign_id"),
+    "merchant_id": report.get("merchant_id"),
+    "rule_id": rule_id or (alert.rule_id if alert else none) or report.get("rule_id"),
+    "rule_name": rule_name or (alert.rule_name if alert else none),
+    "rule_meaning": rule_meaning or (alert.rule_meaning if alert else none),
+    "status": report.get("status"),
+    "generated_at": report.get("generated_at"),
+    "summary": report.get("summary"),
+    "findings": report.get("findings"),
+    "hypotheses": report.get("hypotheses"),
+    "proposal": report.get("proposal"),
+    "recommendations": report.get("recommendations"),
+    "campaign_terms": campaign_terms,
+    "metrics": metrics
+  } | tojson }}</script>
+
+  <script id="weekly-redemption-data" type="application/json">{{ (weekly_redemption | default([])) | tojson }}</script>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
   <script>
     // Smooth scroll for section nav links
     document.querySelectorAll('.section-nav-link').forEach(function(link) {
@@ -423,23 +450,74 @@
       });
     });
 
+    // Render Weekly Redemption Rate Line Chart
+    (function() {
+      var dataEl = document.getElementById('weekly-redemption-data');
+      var canvas = document.getElementById('weekly-redemption-chart');
+      if (!dataEl || !canvas || typeof Chart === 'undefined') return;
+      var series = [];
+      try {
+        series = JSON.parse(dataEl.textContent || '[]');
+      } catch (err) {
+        series = [];
+      }
+      if (!Array.isArray(series) || series.length === 0) return;
+
+      new Chart(canvas.getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: series.map(function(row) { return row.week_start; }),
+          datasets: [{
+            label: 'Weekly Redemption Rate (%)',
+            data: series.map(function(row) { return row.redemption_rate_pct; }),
+            borderColor: '#1d4ed8',
+            backgroundColor: 'rgba(29, 78, 216, 0.08)',
+            borderWidth: 2.5,
+            pointRadius: 4,
+            pointHoverRadius: 6,
+            pointBackgroundColor: '#1d4ed8',
+            fill: true,
+            tension: 0.25
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: function(ctx) {
+                  var row = series[ctx.dataIndex] || {};
+                  return 'Rate: ' + ctx.parsed.y + '% (' + (row.redeemed_count || 0) + ' / ' + (row.delivered_count || 0) + ')';
+                }
+              }
+            }
+          },
+          scales: {
+            y: {
+              beginAtZero: true,
+              ticks: {
+                callback: function(value) { return value + '%'; }
+              },
+              grid: { color: '#e2e8f0' }
+            },
+            x: {
+              grid: { display: false }
+            }
+          }
+        }
+      });
+    })();
+
     // Expose active report context to the floating chatbot widget
-    window.activeReportContext = {{ {
-      "alert_id": report.alert_id,
-      "campaign_id": report.campaign_id,
-      "merchant_id": report.merchant_id,
-      "rule_id": rule_id or (alert.rule_id if alert else none) or report.get("rule_id"),
-      "rule_name": rule_name or (alert.rule_name if alert else none),
-      "rule_meaning": rule_meaning or (alert.rule_meaning if alert else none),
-      "status": report.status,
-      "generated_at": report.generated_at,
-      "summary": report.summary,
-      "findings": report.findings,
-      "hypotheses": report.hypotheses,
-      "proposal": report.proposal,
-      "recommendations": report.recommendations,
-      "campaign_terms": campaign_terms,
-      "metrics": metrics
-    } | tojson }};
+    (function() {
+      var el = document.getElementById('active-report-context');
+      try {
+        window.activeReportContext = el ? JSON.parse(el.textContent || 'null') : null;
+      } catch (err) {
+        window.activeReportContext = null;
+      }
+    })();
   </script>
 {% endblock %}

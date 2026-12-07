@@ -833,6 +833,57 @@ def investigate_alert(request: Request, alert_id: str) -> HTMLResponse:
     )
 
 
+def _fetch_weekly_redemption_series(campaign_id: Optional[str]) -> List[Dict[str, Any]]:
+    """Fetch weekly delivered, redeemed, and redemption rate % for a campaign."""
+    clean_campaign_id = (campaign_id or "").strip()
+    if not clean_campaign_id:
+        return []
+    project_id = getattr(getattr(get_config(), "gcp", None), "project_id", "prj-imp-act-campaign")
+    query = f"""
+    WITH campaign_delivered AS (
+      SELECT
+        COUNT(DISTINCT customer_id) AS total_delivered
+      FROM `{project_id}.offers_silver.offer_sends`
+      WHERE campaign_id = @campaign_id
+        AND UPPER(delivery_status) = 'DELIVERED'
+    ),
+    weekly_redemptions AS (
+      SELECT
+        DATE_TRUNC(DATE(awarded_at), WEEK(MONDAY)) AS week_start,
+        COUNT(DISTINCT customer_id) AS redeemed_count
+      FROM `{project_id}.offers_silver.offer_redemptions`
+      WHERE campaign_id = @campaign_id
+        AND UPPER(status) = 'AWARDED'
+      GROUP BY week_start
+    )
+    SELECT
+      CAST(r.week_start AS STRING) AS week_start,
+      d.total_delivered AS delivered_count,
+      r.redeemed_count,
+      ROUND(SAFE_DIVIDE(r.redeemed_count * 100.0, d.total_delivered), 2) AS redemption_rate_pct
+    FROM weekly_redemptions r
+    CROSS JOIN campaign_delivered d
+    ORDER BY r.week_start ASC
+    """
+    try:
+        rows = execute_query(
+            query,
+            parameters=[bigquery.ScalarQueryParameter("campaign_id", "STRING", clean_campaign_id)],
+        )
+        return [
+            {
+                "week_start": str(row.get("week_start") or ""),
+                "delivered_count": int(row.get("delivered_count") or 0),
+                "redeemed_count": int(row.get("redeemed_count") or 0),
+                "redemption_rate_pct": float(row.get("redemption_rate_pct") or 0.0),
+            }
+            for row in rows
+        ]
+    except Exception as exc:
+        logger.warning(f"Could not load weekly redemption series for {clean_campaign_id}: {exc}")
+        return []
+
+
 @app.get("/reports/{alert_id}", response_class=HTMLResponse, name="view_report")
 def view_report(request: Request, alert_id: str) -> HTMLResponse:
     # Retrieve full investigation dossier directly from agent_runs table in BigQuery
@@ -903,6 +954,9 @@ def view_report(request: Request, alert_id: str) -> HTMLResponse:
         e_date = e_date or alert_row.get("end_date")
 
     timeline = _compute_campaign_timeline(s_date, e_date)
+    weekly_redemption = _fetch_weekly_redemption_series(
+        report.get("campaign_id") or (alert_row.get("campaign_id") if alert_row else None)
+    )
 
     return templates.TemplateResponse(
         request,
@@ -918,6 +972,7 @@ def view_report(request: Request, alert_id: str) -> HTMLResponse:
             "rule_name": rule_name,
             "rule_meaning": rule_meaning,
             "timeline": timeline,
+            "weekly_redemption": weekly_redemption,
             "active_page": "alerts",
         },
     )
