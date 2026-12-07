@@ -181,9 +181,10 @@
                       <form method="post" action="{{ url_for('investigate_alert', alert_id=alert.alert_id) }}" class="run-form inline-form">
                         <button type="submit" class="btn-rerun-icon" title="Re-run investigation">
                           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                            <path d="M21.5 2v6h-6M2.5 22v-6h6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L21.5 8M2.5 16l3.13-2.64A9 9 0 0 1 12 3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            <path d="M21 12a9 9 0 1 1-2.64-6.36" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            <polyline points="21 3 21 9 15 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                           </svg>
+                          <span>Re-run</span>
                         </button>
                       </form>
                     {% else %}
