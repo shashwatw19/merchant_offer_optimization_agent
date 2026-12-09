@@ -6,3 +6,4 @@ logs/
 output/
 .env
 .venv/
+venv/

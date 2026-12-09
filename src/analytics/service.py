@@ -76,7 +76,7 @@ class AnalystChatService:
     def process_question(self, request: AnalystChatRequest) -> AnalystChatResponse:
         start = time.perf_counter()
         question = request.question.strip()
-        recent_history = (request.history or [])[-5:]
+        recent_history = (request.history or [])[-50:]
         conversation_context = ""
         if recent_history:
             conversation_context = "\n".join(
@@ -224,8 +224,8 @@ class AnalystChatService:
             serialized = json.dumps(report_context, indent=2, default=str)
         except (TypeError, ValueError):
             serialized = str(report_context)
-        if len(serialized) > 8000:
-            serialized = serialized[:8000] + "\n... [truncated]"
+        if len(serialized) > 30000:
+            serialized = serialized[:30000] + "\n... [truncated]"
         return serialized
 
     def _detect_intent(

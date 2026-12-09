@@ -106,7 +106,7 @@
 
   <script>
     const CHAT_STORAGE_KEY = 'offer_analyst_chat_messages_v1';
-    const MAX_STORED_MESSAGES = 50;
+    const MAX_STORED_MESSAGES = 200;
 
     // In-memory conversation context for last 5 messages (hydrated from localStorage)
     window.chatConversationHistory = [];
@@ -127,7 +127,7 @@
       window.chatConversationHistory = storedChatMessages
         .filter(m => (m.role === 'user' || m.role === 'assistant') && m.content)
         .map(m => ({ role: m.role, content: m.content }))
-        .slice(-10);
+        .slice(-50);
     }
 
     function renderUserMessage(box, text) {
@@ -332,7 +332,7 @@
       box.scrollTop = box.scrollHeight;
 
       // Take up to last 5 messages for conversation context
-      const historyPayload = (window.chatConversationHistory || []).slice(-5);
+      const historyPayload = (window.chatConversationHistory || []).slice(-50);
 
       try {
         const response = await fetch('/api/chat', {

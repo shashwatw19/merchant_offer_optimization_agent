@@ -289,7 +289,7 @@ class SafeChatBotService:
 
         chat_history: List[ChatMessage] = []
         if history and isinstance(history, list):
-            for item in history[-5:]:
+            for item in history[-50:]:
                 if isinstance(item, dict) and "role" in item and "content" in item:
                     chat_history.append(ChatMessage(role=str(item["role"]), content=str(item["content"])))
                 elif isinstance(item, ChatMessage):
