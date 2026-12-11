@@ -173,6 +173,14 @@ class InvestigationDossier(BaseModel):
         default="",
         description="2 to 3 plain English sentences explaining what happened and why this recommendation was reached"
     )
+    root_cause: Optional[str] = Field(
+        default=None,
+        description="Confirmed root cause or reason the investigation is inconclusive",
+    )
+    evidence_gaps: List[str] = Field(
+        default_factory=list,
+        description="Missing evidence or investigation areas",
+    )
     recommendations: List[RecommendationAction] = Field(
         default_factory=list,
         description="List of structured, prioritized actions (array format)"
