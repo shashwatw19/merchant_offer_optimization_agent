@@ -2,9 +2,8 @@
 import argparse
 import json
 import sys
-from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Set
 
 # Ensure src/ is on sys.path
 ROOT = Path(__file__).resolve().parent.parent
@@ -14,67 +13,26 @@ if str(ROOT) not in sys.path:
 import core.bigquery_client as bq_client
 from core.config import get_config
 from core.logging import logger
-from core.time_utils import IST, now_ist, now_ist_str
+from core.time_utils import now_ist_str
 from domain.rules import get_rule_queries, parse_alert_row
 
 
-def _parse_timestamp(val: Any) -> Optional[datetime]:
-    """Parse string or datetime object into a timezone-aware IST datetime."""
-    if not val:
-        return None
-    if isinstance(val, datetime):
-        if val.tzinfo is None:
-            return val.replace(tzinfo=IST)
-        return val
-    s = str(val).strip().replace(" IST", "")
-    try:
-        dt = datetime.fromisoformat(s)
-        if dt.tzinfo is None:
-            return dt.replace(tzinfo=IST)
-        return dt
-    except Exception:
-        pass
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S"):
-        try:
-            return datetime.strptime(s[:19], fmt).replace(tzinfo=IST)
-        except Exception:
-            pass
-    return None
-
-
-def get_active_alert_ids(project_id: str, cooldown_minutes: float = 2.0) -> Set[str]:
-    """Retrieve alert IDs that are currently active (OPEN, PROCESSING) or in RESOLVED cooldown (default: 2 mins)."""
+def get_active_alert_ids(project_id: str) -> Set[str]:
+    """Retrieve alert IDs that are currently OPEN or PROCESSING; resolved alerts can retrigger immediately."""
     config = get_config()
     table_id = f"{project_id}.{config.gcp.gold_dataset}.alerts"
     sql = f"""
-        SELECT alert_id, status, created_at, resolved_at
+        SELECT alert_id
         FROM `{table_id}`
-        WHERE status IN ('OPEN', 'PROCESSING', 'RESOLVED')
-        ORDER BY created_at DESC
+        WHERE status IN ('OPEN', 'PROCESSING')
     """
     try:
         rows = bq_client.execute_query(sql)
         active_ids = set()
-        now_dt = now_ist()
-        seen_alerts = set()
-
         for r in rows:
             aid = r.get("alert_id")
-            if not aid or aid in seen_alerts:
-                continue
-            seen_alerts.add(aid)
-
-            st = (r.get("status") or "").upper()
-            # Always suppress if alert is currently open or being processed
-            if st in ("OPEN", "PROCESSING"):
+            if aid:
                 active_ids.add(aid)
-            elif st == "RESOLVED":
-                resolved_val = r.get("resolved_at") or r.get("created_at")
-                res_dt = _parse_timestamp(resolved_val)
-                if res_dt is not None:
-                    diff_minutes = (now_dt - res_dt).total_seconds() / 60.0
-                    if 0 <= diff_minutes < cooldown_minutes:
-                        active_ids.add(aid)
 
         return active_ids
     except Exception as exc:
@@ -109,14 +67,8 @@ def run_all_alerts(
     project_id: str,
     selected_rule: str = None,
     filter_active: bool = True,
-    cooldown_minutes: float = None,
 ) -> List[Dict[str, Any]]:
-    """Execute alert rules and filter out duplicate alerts that are already OPEN, PROCESSING, or recently RESOLVED."""
-    config = get_config()
-    eff_cooldown = cooldown_minutes
-    if eff_cooldown is None:
-        eff_cooldown = float(getattr(getattr(config, "investigation", None), "alert_cooldown_minutes", 2.0))
-
+    """Execute alert rules and filter duplicate alerts that are already OPEN or PROCESSING."""
     rules_to_run = [selected_rule] if selected_rule else ["R1", "R2", "R3"]
     all_alerts = []
 
@@ -128,7 +80,7 @@ def run_all_alerts(
         return all_alerts
 
     # Deduplicate against existing alerts in BigQuery
-    active_ids = get_active_alert_ids(project_id, cooldown_minutes=eff_cooldown)
+    active_ids = get_active_alert_ids(project_id)
     if not active_ids:
         return all_alerts
 
@@ -138,7 +90,7 @@ def run_all_alerts(
         if aid in active_ids:
             logger.info(
                 f"Suppressed alert {aid} ({a.get('rule_id')}, {a.get('campaign_id')}): "
-                f"already active or in {eff_cooldown}m cooldown window."
+                "already OPEN or PROCESSING."
             )
         else:
             filtered_alerts.append(a)
@@ -202,26 +154,16 @@ def main() -> None:
         action="store_true",
         help="Disable deduplication and return all detected alerts even if already active",
     )
-    parser.add_argument(
-        "--cooldown-minutes",
-        "--cooldown",
-        dest="cooldown_minutes",
-        type=float,
-        default=None,
-        help="Cooldown window in minutes for resolved alerts (default: 2.0)",
-    )
-
     args = parser.parse_args()
 
     alerts = run_all_alerts(
         project_id=args.project,
         selected_rule=args.rule,
         filter_active=not args.no_dedup,
-        cooldown_minutes=args.cooldown_minutes,
     )
 
     if not alerts:
-        logger.info("No new alerts triggered (either no issues found or all current issues are already active/in cooldown).")
+        logger.info("No new alerts triggered (either no issues found or all current issues are already OPEN/PROCESSING).")
         return
 
     print(json.dumps(alerts, indent=2, default=str))

@@ -110,7 +110,7 @@ async def investigate(request: AgentRequest) -> Dict[str, Any]:
             detail=result.get("error", "Agent investigation failed"),
         )
 
-    return {"output": result["report"]}
+    return result["report"]
 
 
 @app.get("/health")

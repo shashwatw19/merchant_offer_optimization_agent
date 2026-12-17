@@ -470,7 +470,7 @@ async def process_alert_async(
     alert_id = alert.get("alert_id", "A_UNKNOWN")
     campaign_id = alert.get("campaign_id", "CMP_UNKNOWN")
     exec_id = execution_id or f"exec_{alert_id}_{int(start_time)}"
-    session_id = f"session_alert_{alert_id}"
+    session_id = f"session_alert_{alert_id}_{uuid4().hex}"
 
     # Initialize investigation metrics context
     metrics_obj = execution_metrics if execution_metrics is not None else InvestigationMetrics()
@@ -551,7 +551,7 @@ async def process_alert_async(
                         tool_calls_trace.append({
                             "type": "response",
                             "name": fr.name,
-                            "response": str(fr.response)[:5000],
+                            "response":  fr.response,
                             "duration_ms": tool_duration_ms,
                             "timestamp": time.time(),
                             "tool_call_id": matched_id,

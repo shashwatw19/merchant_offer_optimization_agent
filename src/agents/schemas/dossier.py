@@ -43,6 +43,12 @@ class RecommendationAction(BaseModel):
         default="",
         description="Factual, evidence-based justification for this action"
     )
+    
+    @field_validator("parameter_changes", mode="before")
+    @classmethod
+    def normalize_parameter_changes(cls, v: Any) -> Dict[str, Any]:
+        # LLM responses sometimes emit null when there are no parameter updates.
+        return {} if v is None else v
 
     @field_validator("action_type", mode="before")
     @classmethod

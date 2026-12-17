@@ -64,7 +64,6 @@ investigation:
   max_retry_count: 2
   evidence_required: true
   citations_required: true
-  alert_cooldown_minutes: 2.0
   required_tools:
     - "get_campaign_terms"
     - "get_campaign_performance"
